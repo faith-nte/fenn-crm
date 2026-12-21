@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {PGlite} from '@electric-sql/pglite';
+import {book,cancel,availableSlots,Conflict,Pending} from '../lib/booking.mjs';
+import {manageToken,notificationSchedule,validSlot,owner} from '../lib/rules.mjs';
+import {runJobs} from '../lib/jobs.mjs';
+process.env.BOOKING_SECRET='test-only-long-random-placeholder-secret-123456';
+process.env.BASE_URL='https://example.test';
+const now=new Date('2027-01-04T08:00:00Z');
+const slot='2027-01-04T10:00:00Z';
+const b=()=>({first_name:'Test',last_name:'Person',email:'test@example.test',phone:'+447000000000',reason:'Synthetic test',start_at:slot,request_id:randomUUID()});
+const fake=()=>({busy:async()=>[],create:async a=>({id:a.id.replaceAll('-',''),hangoutLink:'https://meet.google.com/test-room'}),remove:async()=>{}});
+async function setup(t){const db=new PGlite();await db.exec(await readFile(new URL('../db/001_initial.sql',import.meta.url),'utf8'));t.after(()=>db.close());return {query:(s,p)=>db.query(s,p),connect:async()=>({query:(s,p)=>db.query(s,p),release(){}})}}
+test('slot and reminder rules',()=>{assert(validSlot(slot,now));assert(!validSlot('2027-01-04T10:15:00Z',now));assert(!validSlot('2027-01-09T10:00:00Z',now));assert.deepEqual(notificationSchedule(slot,now).map(x=>x.kind),['confirmation','reminder_1h','reminder_15m'])});
+test('owner login fails closed and validates configured credentials',()=>{assert(!owner(new Request('https://example.test')));process.env.ADMIN_USER='owner';process.env.ADMIN_PASSWORD='very-long-test-password-ONLY';assert(owner(new Request('https://example.test',{headers:{authorization:'Basic '+Buffer.from('owner:'+process.env.ADMIN_PASSWORD).toString('base64')}})));assert(!owner(new Request('https://example.test',{headers:{authorization:'Basic abc'}})))});
+test('booking creates linked records, replay is idempotent, overlapping slot blocked, reminders and cancellation work',async t=>{const db=await setup(t);const cal=fake();const input=b();const a=await book(db,cal,input,now);assert.equal(a.status,'confirmed');assert.equal((await book(db,cal,input,now)).id,a.id);await assert.rejects(book(db,cal,b(),now),Conflict);assert.equal((await db.query('SELECT * FROM contacts')).rows.length,1);assert.equal((await db.query('SELECT * FROM notification_jobs')).rows.length,6);assert(!(await availableSlots(db,cal,now)).includes(new Date(slot).toISOString()));const sends=[];assert.deepEqual(await runJobs(db,async(...args)=>{sends.push(args);return 'fake'},{now}),{sent:2,review:0});assert.equal(sends.length,2);assert.deepEqual(await runJobs(db,async()=>{}, {now}),{sent:0,review:0});await assert.rejects(cancel(db,cal,a.id,'bad',now));assert.equal((await cancel(db,cal,a.id,manageToken(a.id),now)).status,'cancelled');assert.equal((await db.query("SELECT * FROM notification_jobs WHERE status='pending'")).rows.length,2);assert((await db.query("SELECT * FROM activity_events WHERE event_type='booking_cancelled'")).rows.length===1);assert((await availableSlots(db,cal,now)).includes(new Date(slot).toISOString()))});
+test('calendar failures hold pending appointment and send no confirmation',async t=>{const db=await setup(t);const cal={...fake(),create:async()=>{throw Error('provider unreachable')}};await assert.rejects(book(db,cal,b(),now),Pending);assert.equal((await db.query('SELECT status FROM appointments')).rows[0].status,'pending');assert.equal((await db.query('SELECT * FROM notification_jobs')).rows.length,0)});
+test('external conflict returns no confirmation',async t=>{const db=await setup(t);await assert.rejects(book(db,{...fake(),busy:async()=>[{start:slot,end:'2027-01-04T10:30:00Z'}]},b(),now),Conflict);assert.equal((await db.query('SELECT status FROM appointments')).rows[0].status,'failed')});
+test('ambiguous provider delivery held for review, not retried',async t=>{const db=await setup(t);await book(db,fake(),b(),now);let calls=0;assert.deepEqual(await runJobs(db,async()=>{calls++;throw Error()},{now}),{sent:0,review:2});assert.deepEqual(await runJobs(db,async()=>{calls++},{now}),{sent:0,review:0});assert.equal(calls,2)});

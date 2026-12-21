@@ -1,0 +1,32 @@
+# Example only: replace host, configure certificate using your chosen TLS process.
+# Place limit_req_zone in nginx http context.
+limit_req_zone $binary_remote_addr zone=fenn_public:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=fenn_owner:10m rate=5r/m;
+server {
+  listen 443 ssl;
+  server_name crm.example.com;
+  ssl_certificate /etc/letsencrypt/live/crm.example.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/crm.example.com/privkey.pem;
+  client_max_body_size 16k;
+  location = /api/bookings {
+    limit_req zone=fenn_public burst=5 nodelay;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location = /api/admin {
+    limit_req zone=fenn_owner burst=3 nodelay;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location = /api/slots {
+    limit_req zone=fenn_public burst=10 nodelay;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location = /manage {
+    access_log off;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location = /api/cancel {
+    limit_req zone=fenn_public burst=3 nodelay;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location / {proxy_pass http://127.0.0.1:3000;}
+}
