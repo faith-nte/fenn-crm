@@ -1,0 +1,12 @@
+[Unit]
+Description=Fenn CRM notification worker
+After=network.target postgresql.service
+[Service]
+Type=oneshot
+User=fenncrm
+Group=fenncrm
+WorkingDirectory=/opt/fenn-crm
+EnvironmentFile=/etc/fenn-crm/env
+ExecStart=/usr/bin/node scripts/worker.mjs
+NoNewPrivileges=true
+PrivateTmp=true

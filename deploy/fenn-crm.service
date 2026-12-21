@@ -1,0 +1,17 @@
+[Unit]
+Description=Fenn CRM application
+After=network.target postgresql.service
+[Service]
+User=fenncrm
+Group=fenncrm
+WorkingDirectory=/opt/fenn-crm
+EnvironmentFile=/etc/fenn-crm/env
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+ExecStart=/usr/bin/node .next/standalone/server.js
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
