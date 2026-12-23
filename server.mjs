@@ -1,3 +1,4 @@
+import { buildReport, reportRange } from './reporting.mjs';
 import {migrateBilling,billingService,stripeConfig,verifyStripeEvent} from './stripe-billing.mjs';
 import {migrateBillingNotifications,billingNotificationService,billingNoticeConfig} from './billing-notifications.mjs';
 import {templates,templateVersion,saveTemplate,duplicateTemplate,templateHistory,renderTemplate,sampleContext,variables,workflows,saveWorkflow,automationHistory,setBillingOverride,controlledTestSend} from './marketing-automation.mjs';
@@ -179,7 +180,7 @@ const server = createServer(async (request, response) => {
 
       if(path==='/admin/api/growth/opportunities')return json(response,listOpportunities(db));
       if(path==='/admin/api/growth/report')return json(response,pipelineReport(db));
-    if(path==='/admin/api/growth/report-summary')return json(response,reportingSummary(db));
+    if(path==='/admin/api/growth/report-summary'){let range;try{range=reportRange(url.searchParams)}catch(e){throw new BookingError(400,e.message)}return json(response,buildReport(db,range));}
     if(path==='/admin/api/growth/campaigns')return json(response,campaignList(db));
     if(path==='/admin/api/growth/campaign'){try{return json(response,campaignDetail(db,url.searchParams.get('id')))}catch{throw new BookingError(400,'Invalid draft');}}
 

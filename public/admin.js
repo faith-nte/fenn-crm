@@ -672,7 +672,7 @@ try {
   else if (page === 'conversations') await conversationsPage();
   else if (page === 'payments'){await Promise.allSettled([paymentsPage(),stripeBillingPage()]);}
   else if (page === 'dashboard') await dashboardPage();
-  else if(page==='pipeline'){await pipelinePage();await growthTools();}
+  else if(page==='pipeline'){await pipelinePage();await reportingTools();}
   else if(page==='marketing')await marketingPage();
   else if(page==='automation')await automationPage();
   else await contactsPage();
@@ -682,22 +682,62 @@ try {
   }[page], error.message, true);
 }
 
-async function growthTools(){
- const labels={new:'New enquiry',qualified:'Qualified',consultation:'Consultation booked',proposal:'Proposal sent',won:'Won',lost:'Lost'};
- let report;const txt=(tag,value)=>{const n=document.createElement(tag);n.textContent=value;return n};
- const money=v=>v===null?'Not valued':new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(v/100);
- try{
- report=await api('growth/report-summary');
- const area=el('growth-report');area.replaceChildren();
- const metrics=document.createElement('div');metrics.className='growth-metrics';
- for(const [name,value] of [['Contacts',report.contacts],['Open opportunities',report.open],['Won',report.won],['Win rate',report.winRate===null?'—':Math.round(report.winRate*100)+'%']]){
- const cell=document.createElement('div');cell.append(txt('small',name),txt('strong',String(value)));metrics.append(cell);
- }
- area.append(metrics);
- for(const r of report.stages){const row=document.createElement('div');row.className='growth-report-row';const label=txt('span',labels[r.stage]);const bar=document.createElement('progress');bar.max=Math.max(1,report.total);bar.value=r.count;bar.setAttribute('aria-label',labels[r.stage]+' '+r.count);row.append(label,bar,txt('span',r.count+' · '+money(r.amount_minor)));area.append(row);}
- }catch(e){status('growth-report-status',e.message,true);}
- el('growth-export').addEventListener('click',()=>{if(!report)return;const csv=['Stage,Count,Valued,GBP amount',...report.stages.map(r=>[labels[r.stage],r.count,r.valued,r.amount_minor===null?'':(r.amount_minor/100).toFixed(2)].join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='fenn-pipeline-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+async function reportingTools(){
+  const area=el('growth-report'), exportButton=el('growth-export');
+  if(!area||!exportButton)return;
+  const make=(tag,content,cls)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=String(content);if(cls)n.className=cls;return n};
+  const form=make('form',undefined,'fenn-report-filter');
+  const dates=['From','To'].map(name=>{const label=make('label',name+' (UTC)'), input=make('input');input.type='date';input.name=name.toLowerCase();label.append(input);form.append(label);return input});
+  const apply=make('button','Apply dates');apply.type='submit';form.append(apply);
+  const preset=make('select');preset.setAttribute('aria-label','Date range preset');
+  for(const [value,name] of [['all','All time'],['7','Last 7 days'],['30','Last 30 days'],['custom','Custom dates']])preset.add(new Option(name,value));
+  form.prepend(preset);area.before(form);
+  const names={new:'New enquiry',qualified:'Qualified',consultation:'Consultation booked',proposal:'Proposal sent',won:'Won',lost:'Lost'};
+  const money=v=>v===null?'Not valued':new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(v/100);
+  const percent=v=>v===null?'Unavailable':(v*100).toFixed(1)+'%';
+  let generation=0, csvRows=null;
+  const display=v=>v===null||v===undefined?'Unavailable':String(v);
+  function render(report){
+    area.replaceChildren();csvRows=[['Date from (UTC)',report.range.from??'All time'],['Date to (UTC)',report.range.to??'All time']];
+    const metrics=make('div',undefined,'growth-metrics');
+    for(const [name,value] of [['Contacts in range',report.contacts],['All-time contacts',report.contactsAllTime],['Bookings created',report.bookingCount],['Open opportunities',report.open],['Won',report.won],['Lost',report.lost],['Win rate (current closed cohort)',percent(report.winRate)]]){
+      const cell=make('div');cell.append(make('small',name),make('strong',display(value)));metrics.append(cell);csvRows.push(['Summary',name,display(value)]);
+    }
+    area.append(metrics);
+    function section(title,headers,data,barIndex=null){
+      const details=make('details',undefined,'fenn-report-section');details.open=true;details.append(make('summary',title));
+      if(!data.length){details.append(make('p','No recorded rows in this period.','muted'));csvRows.push([title,'No recorded rows']);area.append(details);return}
+      if(barIndex!==null){const max=Math.max(1,...data.map(r=>Number(r[barIndex])));for(const row of data){const line=make('div',undefined,'growth-report-row'),bar=make('progress');bar.max=max;bar.value=Number(row[barIndex]);bar.setAttribute('aria-label',row[0]+': '+row[barIndex]);line.append(make('span',row[0]),bar,make('span',row[barIndex]));details.append(line)}}
+      const wrap=make('div',undefined,'fenn-report-table'),table=make('table'),caption=make('caption',title),head=make('thead'),tr=make('tr'),body=make('tbody');
+      for(const h of headers){const th=make('th',h);th.scope='col';tr.append(th)}head.append(tr);
+      for(const row of data){const tr=make('tr');for(const item of row)tr.append(make('td',display(item)));body.append(tr)}
+      table.append(caption,head,body);wrap.append(table);details.append(wrap);area.append(details);csvRows.push([title,...headers],...data.map(r=>[title,...r.map(display)]));
+    }
+    section('Pipeline stage breakdown',['Stage','Count','Valued','GBP amount'],report.stages.map(r=>[names[r.stage]??r.stage,r.count,r.valued,money(r.amount_minor)]),1);
+    section('Recorded stage movements',['From','To','Distinct moved','Distinct exited','Share of exits'],report.conversions.map(r=>[names[r.from_stage]??r.from_stage,names[r.to_stage]??r.to_stage,r.count,r.denominator,percent(r.count/r.denominator)]));
+    section('Forward stage conversion',['From','To','Recorded entrants','Converted','Conversion rate'],report.forwardConversions.map(r=>[names[r.from_stage],names[r.to_stage],r.entered,r.converted,percent(r.rate)]));
+    section('Recorded won/lost transitions',['Stage','Distinct opportunities'],report.closedEvents.map(r=>[names[r.stage],r.count]));
+    section('Booking outcomes (current state)',['State','Count'],report.bookings.map(r=>[r.state,r.count]),1);
+    section('Bookings created by day',['UTC day','Count'],report.bookingDays.map(r=>[r.day,r.count]));
+    section('Booking email jobs by due date',['Current outcome','Count'],report.bookingEmail.map(r=>[r.state,r.count]),1);
+    section('Billing email jobs by creation date',['Mode','Current outcome','Count'],report.billingEmail.map(r=>[r.mode,r.state,r.count]));
+    section('Campaign drafts created',['State','Drafts','Selected candidates'],report.campaigns.map(r=>[r.state,r.count,r.candidates]));
+    section('Campaign draft drilldown',['Campaign','State','Selected candidates'],report.campaignDetails.map(r=>[r.title,r.state,r.candidates]));
+    const notes=make('details',undefined,'fenn-report-section');notes.open=true;notes.append(make('summary','Measurement notes'));const list=make('ul');for(const note of report.limitations){list.append(make('li',note));csvRows.push(['Measurement note',note])}notes.append(list);area.append(notes);
+  }
+  async function load(){
+    const seq=++generation;csvRows=null;exportButton.disabled=true;status('growth-report-status','Loading report…');
+    const q=new URLSearchParams();for(const input of dates)if(input.value)q.set(input.name,input.value);
+    try{const report=await api('growth/report-summary?'+q);if(seq!==generation)return;render(report);exportButton.disabled=false;status('growth-report-status','Report updated.')}
+    catch(e){if(seq===generation){area.replaceChildren();status('growth-report-status',e.message,true)}}
+  }
+  form.addEventListener('submit',e=>{e.preventDefault();preset.value=dates.some(i=>i.value)?'custom':'all';load()});
+  for(const input of dates)input.addEventListener('change',()=>{preset.value='custom';generation++;exportButton.disabled=true;csvRows=null;status('growth-report-status','Apply dates to update report.')});
+  preset.addEventListener('change',()=>{if(preset.value==='custom'){dates[0].focus();return}if(preset.value==='all'){dates.forEach(i=>i.value='')}else{const now=new Date();dates[1].value=now.toISOString().slice(0,10);dates[0].value=new Date(now.getTime()-(Number(preset.value)-1)*86400000).toISOString().slice(0,10)}load()});
+  exportButton.addEventListener('click',()=>{if(!csvRows)return;const quote=v=>{let s=String(v??'');if(/^(?:\s*[=+@-]|[\t\r])/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};const csv=csvRows.map(r=>r.map(quote).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=make('a');a.href=url;a.download='fenn-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+  await load();
 }
+
 async function campaignTools(){
  const txt=(tag,value)=>{const n=document.createElement(tag);n.textContent=value;return n};
  const selected=new Set();let request=0,timer;

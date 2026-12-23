@@ -1,0 +1,25 @@
+# SCRUM-28 / SCRUM-33 — reporting integration handoff
+Date: 2026-12-23. Isolated source-only baseline: 7d962ad, captured from Lightsail ~/dead-end working tree at HEAD c98211f (including modified and untracked application files). No Git remotes configured; no live writes, deployment, service restarts, schema/config changes, credential files, or customer database copies. Reporting code is independent of Marketing and automation modules; shared server and admin UI files must be reviewed against their concurrent updates.
+
+## Implementation
+- Existing owner-only GET /admin/api/growth/report-summary accepts optional inclusive UTC from/to (YYYY-MM-DD); invalid dates and reversed ranges return 400. Existing authentication guard unchanged.
+- Contact count only all-time; filtered creation count unavailable. Opportunity creation cohort current stage, open/won/lost, known GBP values (zero distinct from unknown), and current closed-cohort win rate.
+- Recorded transition breakdown, distinct exiting-opportunity denominator, forward-stage cohort conversion and distinct won/lost stage entries. No invented timestamps or historical amount at close.
+- Bookings created in period, current-state breakdown and daily totals. Booking email jobs by due date; billing email jobs by created date and mode, current recorded state. These are not delivery timestamps.
+- Campaign drafts and selected candidates per current state and draft, not delivered campaigns. Attribution for sent/delivered/open/click/revenue unavailable.
+- Existing Pipeline reporting panel: all-time/7-day/30-day/custom dates; collapsible accessible tables and labelled progress charts; filtered CSV generated from the identical owner-only report, formula escaped. No customer/contact records in CSV.
+- No migrations or changes to growth.mjs, notifications, billing modules, or Marketing logic. Only reporting portion of growthTools extracted; campaign functionality kept unchanged.
+
+## Verification
+- Node v22.23.5. Sanitised environment with disposable HOME, CRM_DEMO=1; npm test: 56 passed, 0 failed, including six new reporting tests. Existing test suite 50 passed. Tests include UTC date edges, empty periods, current states and amount null/zero, repeated movement deduplication, actual migrations, booking/email/campaign count attribution, protected HTTP 401 and date 400, fixture UI markup/date changes/CSV and formula defence.
+- Independent production queries opened SQLite read-only, PRAGMA query_only=ON; no customer records printed or copied. All time: 87 contacts, 0 opportunities, 3 bookings, 8 booking email jobs, 0 billing email jobs, 0 campaign drafts, 0 stage transition pairs. 23 Dec UTC: filtered contacts unavailable (all-time 87), 0 opportunities, 0 bookings, 1 booking email job, 0 billing email jobs, 0 campaign drafts, 0 transition pairs. Both ranges reconciled; stage values/counts and campaign candidate counts checked too. Source-only reconciliation helper included.
+- Node syntax checks and git diff --check passed.
+- NOT verified in actual desktop/mobile browser: the server has no Chromium/Firefox/Playwright/Puppeteer/jsdom and private origin cannot be exposed. UI behaviour test uses a simulated DOM and does not prove visual layout. Previous prototype checks are not evidence for this implementation. Actual responsive layout, accessibility keyboard inspection, and download check remain an integration gate.
+- Native Marketing/automation changes may introduce new campaign or email job event tables; integrate those only when their actual schema and event semantics are approved and confirmed.
+
+## Integration (reviewer only; not executed)
+1. Coordinate with Marketing and native automation owner. Wait for their work to be ready. Snapshot latest source into a separate secure integration branch and ensure all untracked changes are preserved.
+2. Inspect patch via git apply --stat and git apply --check /home/ubuntu/fenn-reporting-SCRUM-28-33.BA6axj/SCRUM-28-33.patch **in the integration checkout**. If shared server/admin files conflict, manually merge only reporting import, route, report function, call and scoped CSS; do not overwrite current Marketing/automation changes. Existing report-summary response keeps core fields; filtered contacts can be null. No public push.
+3. Run npm test in a clean isolated fixture environment, CRM_DEMO=1 and disposable CRM_DATA_DIR/HOME; keep real credentials and external services disabled. Run node reporting-reconcile.mjs /home/ubuntu/dead-end/.data/crm.sqlite [from] [to] only as approved read-only validation.
+4. In safe authenticated staging, test Pipeline desktop 1366x900 and mobile 390x900, 7/30/custom/all-time resets, invalid/reversed date ranges, keyboard navigation, visible progress labels, tables and filtered CSV equality. Check overflow, no private unauthenticated output, and unchanged Marketing functions. Use fixture data, not live customer messages.
+5. Confirm app/database backup and rollback, reviewer approval, then coordinate deployment through the authorised integration agent. Both Jira tickets must remain In Progress until integration and visual verification pass.
