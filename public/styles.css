@@ -324,3 +324,24 @@ legend { padding: 0 5px; font-weight: 650; }
 button.billing-notice-template{display:flex;flex-direction:column;text-align:left;align-items:flex-start;gap:.5rem;padding:1rem;border:1px solid var(--border,#d9e0e5);border-radius:12px;background:transparent;color:inherit;font:inherit;cursor:pointer;min-height:120px}
 .billing-notice-template[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px}.billing-notice-template small{font-size:.8rem}.billing-notice-open{font-size:.8rem;text-decoration:underline;margin-top:auto}
 .billing-notice-preview{margin-top:1rem;padding:1rem 1.2rem;border:1px solid var(--border,#d9e0e5);border-radius:12px}.billing-notice-preview pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin-bottom:0}.billing-notice-preview[hidden]{display:none}
+
+/* Native Marketing and Automation workspaces */
+.marketing-tabs{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+.marketing-tabs [aria-pressed=true]{font-weight:700;border-color:currentColor}
+.marketing-layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2fr);gap:18px;align-items:start}
+.marketing-list{min-width:0}
+#template-list,#template-history{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.marketing-template-row{display:flex;flex-direction:column;text-align:left;align-items:flex-start;padding:12px;gap:5px}
+.marketing-template-row small{font-size:12px;opacity:.8}
+.email-preview{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.workflow-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.workflow-card{padding:16px;border:1px solid var(--line,#d9e0e7);border-radius:12px;display:flex;flex-direction:column;gap:10px}
+.workflow-card h3,.workflow-card p{margin:0}
+.workflow-card label{display:flex;flex-direction:column;gap:5px}
+.workflow-card input[type=checkbox]{width:auto;align-self:flex-start}
+#automation>.card,#marketing-delivery{margin-top:18px}
+@media(max-width:800px){.marketing-layout{grid-template-columns:1fr}}
+.marketing-layout>.card,#marketing-delivery,#automation>.card{padding:18px}
+.marketing-layout form{display:flex;flex-direction:column;gap:12px}
+.marketing-layout textarea{width:100%;resize:vertical}
+#template-history button{text-align:left}

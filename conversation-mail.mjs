@@ -119,6 +119,8 @@ export function conversationMail(db, gmail) {
     const { requestId, contactId, conversationId = '', replyTo = '' } = input;
     const mailbox = account();
     const contact = contactFor(contactId, conversationId);
+    if(input.expectedRecipient!==undefined&&emailAddress(input.expectedRecipient)!==contact.email)throw new BookingError(409,'Verified recipient changed; delivery stopped.');
+    if(input.expectedMailbox!==undefined&&emailAddress(input.expectedMailbox)!==emailAddress(mailbox))throw new BookingError(409,'Approved sender changed; delivery stopped.');
     const body = typeof input.body === 'string' ? input.body.trim() : '';
     const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
     if (!uuid.test(requestId ?? '') || !body || body.length > 20_000 ||

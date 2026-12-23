@@ -1,5 +1,6 @@
 import {migrateBilling,billingService,stripeConfig,verifyStripeEvent} from './stripe-billing.mjs';
 import {migrateBillingNotifications,billingNotificationService,billingNoticeConfig} from './billing-notifications.mjs';
+import {templates,templateVersion,saveTemplate,duplicateTemplate,templateHistory,renderTemplate,sampleContext,variables,workflows,saveWorkflow,automationHistory,setBillingOverride,controlledTestSend} from './marketing-automation.mjs';
 import {migrateSubscriptionEditor,subscriptionEditorService} from './subscription-editor.mjs';
 import {migrateGrowth,createOpportunity,moveOpportunity,listOpportunities,pipelineReport,reportingSummary,campaignList,campaignDetail,createCampaignDraft,recordMarketingPermission} from './growth.mjs';
 import { createAccessVerifier } from './access-login.mjs';
@@ -169,6 +170,11 @@ const server = createServer(async (request, response) => {
       if(path==='/billing-return')return staticFile(response,'billing-return.html','text/html; charset=utf-8');
       if(path==='/admin/api/billing/status')return json(response,await billing.status());
       if(path==='/admin/api/billing/notifications')return json(response,billingNotices.status());
+      if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db),variables});
+      if(path==='/admin/api/marketing/template-history'){try{return json(response,templateHistory(db,url.searchParams.get('id')))}catch(e){throw new BookingError(400,e.message)}}
+      if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
+      if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
+      if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
       if(path==='/admin/api/billing/records')return json(response,billing.list());
 
       if(path==='/admin/api/growth/opportunities')return json(response,listOpportunities(db));
@@ -179,7 +185,7 @@ const server = createServer(async (request, response) => {
 
       if (path === '/') return redirect(response, '/admin/');
       if (path === '/admin') return redirect(response, '/admin/');
-      if (['/admin/','/admin/calendar','/admin/conversations','/admin/payments','/admin/pipeline'].includes(path)) return staticFile(response, 'admin.html','text/html; charset=utf-8');
+      if (['/admin/','/admin/calendar','/admin/conversations','/admin/payments','/admin/pipeline','/admin/marketing','/admin/automation'].includes(path)) return staticFile(response, 'admin.html','text/html; charset=utf-8');
       if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
@@ -261,6 +267,16 @@ const server = createServer(async (request, response) => {
       }
     }
     if (method === 'POST') {
+      if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows'].includes(path)){
+        if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change marketing and automation settings.');
+        const payload=await input(request,64000);
+        try{
+          if(path.endsWith('/templates'))return json(response,saveTemplate(db,payload),201);
+          if(path.endsWith('/duplicate'))return json(response,duplicateTemplate(db,payload.id),201);
+          if(path.endsWith('/workflows'))return json(response,saveWorkflow(db,payload));
+          return json(response,await controlledTestSend(db,payload,{mail:email,gmail,enabled:!demo&&process.env.CRM_MARKETING_TEST_EMAIL==='1',recipient:process.env.CRM_MARKETING_TEST_RECIPIENT||''}));
+        }catch(e){throw new BookingError(400,e.message)}
+      }
       if(path==='/admin/api/billing/subscription-editor'){
         if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
         const payload=await input(request);
@@ -275,7 +291,17 @@ const server = createServer(async (request, response) => {
         if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
         const payload=await input(request);
         try{
-          if(path.endsWith('/draft'))return json(response,billing.draft(payload),201);
+          if(path.endsWith('/draft')){
+            db.exec('BEGIN IMMEDIATE');
+            try{
+              const existing=db.prepare('SELECT id FROM stripe_billing_records WHERE id=?').get(payload.id);
+              const override=existing?db.prepare('SELECT template_id FROM billing_template_overrides WHERE record_id=?').get(payload.id):null;
+              if(existing&&(override?.template_id||'')!==(payload.templateId||''))throw Error('Draft template selection conflicts with the saved draft.');
+              const draft=billing.draft(payload);
+              setBillingOverride(db,draft.id,payload.templateId);
+              db.exec('COMMIT');return json(response,draft,201);
+            }catch(e){db.exec('ROLLBACK');throw e}
+          }
           if(payload.operation==='send'&&billingNotices.active()&&billingConfig.mode==='live')throw new Error('Automated invoice requests are enabled; check billing email delivery instead of sending a duplicate.');
           const result=await billing.action(payload.id,payload.operation,payload.confirmation);
           billingNotices.captureAction(result,payload.operation);return json(response,result);

@@ -84,3 +84,14 @@ test('an ambiguous Gmail send is reconciled without sending twice', async (conte
   assert.equal(attempts,1);
   assert.equal(getConversation(db,result.conversationId,0).messages[0].body,'A CRM email');
 });
+
+test('verified recipient and sender changed after automation verification are blocked before transport',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'crm-verified-recipient-'));const db=openStore(directory);t.after(()=>{db.close();rmSync(directory,{recursive:true,force:true})});
+ importContacts(db,[{id:'synthetic',firstName:'Synthetic',email:'new@example.invalid'}]);
+ const contactId=db.prepare('SELECT id FROM contacts').get().id;
+ let attempts=0;const mail=conversationMail(db,{mailbox:()=> 'owner@example.invalid',send:async()=>{attempts++;throw Error('Unexpected transport')}});
+ const m={requestId:'f89a2d95-84f0-466a-aae2-22e9626839d3',contactId,subject:'Synthetic',body:'Test',expectedRecipient:'old@example.invalid',expectedMailbox:'owner@example.invalid'};
+ await assert.rejects(mail.send(m),/recipient changed/);
+ await assert.rejects(mail.send({...m,expectedRecipient:'new@example.invalid',expectedMailbox:'other@example.invalid'}),/sender changed/);
+ assert.equal(attempts,0);
+});

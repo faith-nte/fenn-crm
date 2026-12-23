@@ -1,6 +1,6 @@
 const el = (id) => document.getElementById(id);
 const page = {
-  '/admin/pipeline':'pipeline',
+  '/admin/pipeline':'pipeline', '/admin/marketing':'marketing', '/admin/automation':'automation',
   '/admin/calendar':'calendar', '/admin/conversations':'conversations', '/admin/payments':'payments',
 }[location.pathname] || (new URLSearchParams(location.search).get('view') === 'dashboard' ? 'dashboard' : 'contacts');
 
@@ -533,7 +533,6 @@ async function conversationsPage() {
 }
 
 async function paymentsPage() {
-  refreshBillingNotices();
   status('subscription-status', 'Loading subscriptions…');
   const { subscriptions, exportedAt } = await api('subscriptions');
   el('subscription-rows').replaceChildren();
@@ -587,7 +586,7 @@ function workspaceUI() {
  setTheme(pref('fenn-theme')==='dark');setCollapsed(pref('fenn-sidebar')==='collapsed');
  collapse.addEventListener('click',()=>setCollapsed(!body.classList.contains('ws-collapsed')));
  theme.addEventListener('click',()=>setTheme(!body.classList.contains('ws-dark')));
- el('workspace-page').textContent=({dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline'})[page]||'CRM';
+ el('workspace-page').textContent=({dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline',marketing:'Marketing',automation:'Automation'})[page]||'CRM';
  const open=()=>{if(!dialog.open)dialog.showModal()}; el('quick-nav-open').addEventListener('click',open);
  document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}});
 }
@@ -674,10 +673,12 @@ try {
   else if (page === 'payments'){await Promise.allSettled([paymentsPage(),stripeBillingPage()]);}
   else if (page === 'dashboard') await dashboardPage();
   else if(page==='pipeline'){await pipelinePage();await growthTools();}
+  else if(page==='marketing')await marketingPage();
+  else if(page==='automation')await automationPage();
   else await contactsPage();
 } catch (error) {
   status({
-    calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status',
+    calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status', marketing:'marketing-status', automation:'automation-status', pipeline:'pipeline-status', dashboard:'health-queue',
   }[page], error.message, true);
 }
 
@@ -696,6 +697,9 @@ async function growthTools(){
  for(const r of report.stages){const row=document.createElement('div');row.className='growth-report-row';const label=txt('span',labels[r.stage]);const bar=document.createElement('progress');bar.max=Math.max(1,report.total);bar.value=r.count;bar.setAttribute('aria-label',labels[r.stage]+' '+r.count);row.append(label,bar,txt('span',r.count+' · '+money(r.amount_minor)));area.append(row);}
  }catch(e){status('growth-report-status',e.message,true);}
  el('growth-export').addEventListener('click',()=>{if(!report)return;const csv=['Stage,Count,Valued,GBP amount',...report.stages.map(r=>[labels[r.stage],r.count,r.valued,r.amount_minor===null?'':(r.amount_minor/100).toFixed(2)].join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='fenn-pipeline-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+}
+async function campaignTools(){
+ const txt=(tag,value)=>{const n=document.createElement(tag);n.textContent=value;return n};
  const selected=new Set();let request=0,timer;
  const search=async()=>{const seq=++request;try{const d=await api('contacts?'+new URLSearchParams({q:el('growth-campaign-search').value,offset:0}));if(seq!==request)return;const results=el('growth-candidate-results');results.replaceChildren();const permissionSelect=el('growth-permission-contact');permissionSelect.replaceChildren(new Option('Choose contact',''));for(const c of d.contacts){permissionSelect.add(new Option(c.name+(c.email?' · '+c.email:''),c.id));const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(c.id);cb.addEventListener('change',()=>{if(cb.checked&&selected.size<1000)selected.add(c.id);else{selected.delete(c.id);cb.checked=false}el('growth-candidate-count').textContent=selected.size+' selected';});label.append(cb,txt('span',c.name+(c.email?' · '+c.email:'')));results.append(label);}if(!d.contacts.length)results.append(txt('p','No contacts found'));}catch(e){status('growth-campaign-status',e.message,true);}};
  el('growth-campaign-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,250)});
@@ -742,8 +746,8 @@ async function stripeBillingPage(){
   if(!area.children.length)area.append(make('p','No billing records yet. Save a draft to get started.','muted billing-empty'));
  }
  el('billing-kind').addEventListener('change',change);el('billing-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,250)});el('billing-filter').addEventListener('change',render);el('billing-check').addEventListener('click',check);
- el('billing-draft').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('billing/draft',{id:draftId,kind:el('billing-kind').value,contactId:el('billing-contact').value,description:el('billing-description').value,amountMinor:Math.round(Number(el('billing-amount').value)*100),daysDue:Number(el('billing-due').value),period:el('billing-period').value});draftId=crypto.randomUUID();e.target.reset();change();status('billing-form-status','Draft saved. No payment or email was sent.');await load();await search()}catch(e){status('billing-form-status',e.message,true)}finally{b.disabled=false}});
- change();await Promise.all([check(),load(),search()]);
+ el('billing-draft').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('billing/draft',{id:draftId,kind:el('billing-kind').value,contactId:el('billing-contact').value,description:el('billing-description').value,amountMinor:Math.round(Number(el('billing-amount').value)*100),daysDue:Number(el('billing-due').value),period:el('billing-period').value,templateId:el('billing-template').value});draftId=crypto.randomUUID();e.target.reset();change();status('billing-form-status','Draft saved. No payment or email was sent.');await load();await search()}catch(e){status('billing-form-status',e.message,true)}finally{b.disabled=false}});
+ change();await Promise.all([check(),load(),search(),loadBillingTemplates()]);
 }
 
 // Existing subscription editor: shared for CRM-created and imported subscriptions.
@@ -888,4 +892,54 @@ async function refreshBillingNotices(){
    button.setAttribute('aria-pressed','false');grid.append(button);
   }
  }catch(e){statusNode.textContent='Could not load billing notifications: '+e.message;}
+}
+
+function marketingNode(tag,value,cls){
+ const n=document.createElement(tag);if(value!==undefined)n.textContent=value;if(cls)n.className=cls;return n;
+}
+async function loadBillingTemplates(){
+ try{const {templates}=await api('marketing/templates');const select=el('billing-template');select.replaceChildren(new Option('Use workflow default',''));for(const t of templates.filter(x=>x.kind==='transactional'))select.add(new Option(t.name,t.id));}catch(e){status('billing-form-status','Templates unavailable. Default workflow can still be used.');}
+}
+async function historyView(id){
+ const area=el(id),rows=await api('automation/history');area.replaceChildren();
+ if(!rows.length){area.append(marketingNode('p','No workflow executions recorded yet.','muted'));return}
+ const table=marketingNode('table'),head=marketingNode('thead'),h=marketingNode('tr');
+ for(const t of ['Time','Trigger','State','Reason'])h.append(marketingNode('th',t));head.append(h);table.append(head);
+ const body=marketingNode('tbody');for(const r of rows){const tr=marketingNode('tr');for(const v of [new Date(r.created_at).toLocaleString('en-GB'),r.trigger.replaceAll('_',' '),r.state,r.reason||'—'])tr.append(marketingNode('td',v));body.append(tr)}table.append(body);const wrap=marketingNode('div',undefined,'table-wrap');wrap.append(table);area.append(wrap);
+}
+async function marketingPage(){
+ let current=null,items=[],campaignLoaded=false;
+ const selected=()=>({id:current?.id,expectedVersion:current?.version,name:el('template-name').value,kind:el('template-kind').value,subject:el('template-subject').value,body:el('template-body').value});
+ const edit=async(t)=>{
+  current=t;el('template-form').reset();el('template-heading').textContent=t?'Edit '+t.name:'New template';el('template-name').value=t?.name||'';el('template-kind').value=t?.kind||'transactional';el('template-kind').disabled=!!t;el('template-subject').value=t?.subject||'';el('template-body').value=t?.body||'';
+  for(const id of ['template-duplicate','template-preview','template-test'])el(id).disabled=!t;
+  el('template-preview-area').hidden=true;el('template-history').replaceChildren();
+  if(t){const versions=await api('marketing/template-history?'+new URLSearchParams({id:t.id}));for(const v of versions){const b=marketingNode('button','Version '+v.version+' · '+new Date(v.created_at).toLocaleDateString('en-GB'),'outline');b.type='button';b.onclick=()=>showPreview(t.id,v.version);el('template-history').append(b)}}
+ };
+ const showPreview=async(id,version)=>{try{const d=await api('marketing/preview?'+new URLSearchParams({id,version}));el('template-preview-subject').textContent=d.subject;el('template-preview-body').textContent=d.body;el('template-preview-area').hidden=false;}catch(e){status('template-status',e.message,true)}};
+ const load=async()=>{const d=await api('marketing/templates');items=d.templates;el('template-variables').textContent='Variables: '+d.variables.map(v=>'{{'+v+'}}').join(' · ');const list=el('template-list');list.replaceChildren();const campaignSelect=el('campaign-template');campaignSelect.replaceChildren(new Option('Start blank',''));
+ for(const t of items){const b=marketingNode('button',undefined,'outline marketing-template-row');b.type='button';b.append(marketingNode('strong',t.name),marketingNode('small',t.kind+' · v'+t.version));b.onclick=()=>edit(t).catch(e=>status('template-status',e.message,true));list.append(b);if(t.kind==='marketing')campaignSelect.add(new Option(t.name,t.id));}};
+ el('template-new').onclick=()=>edit(null);
+ el('template-form').onsubmit=async e=>{e.preventDefault();try{const t=await api('marketing/templates',selected());await load();await edit(t);status('template-status','Saved version '+t.version+'.');}catch(e){status('template-status',e.message,true)}};
+ el('template-duplicate').onclick=async()=>{try{const t=await api('marketing/duplicate',{id:current.id});await load();await edit(t);status('template-status','Copy created.');}catch(e){status('template-status',e.message,true)}};
+ el('template-preview').onclick=()=>showPreview(current.id,current.version);
+ el('template-test').onclick=async()=>{if(!confirm('Send a test only to the configured owner mailbox? Live customer delivery remains disabled.'))return;try{await api('marketing/test',{templateId:current.id,version:current.version,requestId:crypto.randomUUID(),confirmation:'SEND TEST'});status('template-status','Owner test sent.')}catch(e){status('template-status',e.message,true)}};
+ el('campaign-template').onchange=()=>{const t=items.find(x=>x.id===el('campaign-template').value);if(t){el('growth-campaign-subject').value=t.subject;el('growth-campaign-body').value=t.body}};
+ const tab=async name=>{for(const p of ['templates','campaigns','delivery'])el('marketing-'+p).hidden=p!==name;for(const b of document.querySelectorAll('[data-marketing-tab]'))b.setAttribute('aria-pressed',String(b.dataset.marketingTab===name));try{if(name==='campaigns'&&!campaignLoaded){campaignLoaded=true;await campaignTools()}if(name==='delivery')await historyView('marketing-history')}catch(e){status('marketing-status',e.message,true)}};
+ for(const b of document.querySelectorAll('[data-marketing-tab]'))b.onclick=()=>tab(b.dataset.marketingTab);
+ await load();await edit(null);await tab('templates');
+}
+async function automationPage(){
+ const area=el('workflow-list');const {templates}=await api('marketing/templates');const items=templates.filter(t=>t.kind==='transactional');
+ const load=async()=>{const ws=await api('automation/workflows');area.replaceChildren();
+ for(const w of ws){const form=marketingNode('form',undefined,'workflow-card');form.append(marketingNode('h3',w.label),marketingNode('p',w.trigger_label,'muted'));
+  const label=(name,control)=>{const l=marketingNode('label',name);l.append(control);return l};
+  const enabled=marketingNode('input');enabled.type='checkbox';enabled.checked=!!w.enabled;
+  const template=marketingNode('select');for(const t of items)template.add(new Option(t.name,t.id));template.value=w.template_id;
+  const cond=marketingNode('select');for(const [value,title] of [['any','Any linked billing record'],['invoice','One-off invoice'],['subscription','Subscription']])cond.add(new Option(title,value));cond.value=w.condition_kind;
+  const amount=marketingNode('input');amount.type='number';amount.min='0';amount.max='999999.99';amount.step='.01';amount.value=(w.min_amount/100).toFixed(2);
+  const button=marketingNode('button','Save workflow','primary');button.type='submit';form.append(label('Enabled',enabled),label('Condition: record type',cond),label('Minimum amount (£)',amount),label('Action: send transactional email',template),button);
+  form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{await api('automation/workflows',{trigger:w.trigger,enabled:enabled.checked,templateId:template.value,conditionKind:cond.value,minAmount:Math.round(Number(amount.value)*100),action:'send_email'});status('automation-status','Workflow saved. Live delivery remains subject to activation settings.');await refreshBillingNotices()}catch(e){status('automation-status',e.message,true)}finally{button.disabled=false}};area.append(form);
+ }};
+ await Promise.all([load(),refreshBillingNotices(),historyView('automation-history')]);
 }

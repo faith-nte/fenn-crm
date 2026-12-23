@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {openStore} from './store.mjs';
+test('Marketing, automation and billing draft APIs preserve auth, CSRF and disabled delivery',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'fenn-marketing-http-'));
+ const db=openStore(directory);db.prepare("INSERT INTO contacts(id,name,email,phone,tags) VALUES('qa','Synthetic','qa@example.invalid','','[]')").run();db.close();
+ const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
+ const origin='http://127.0.0.1:'+port,auth='Basic '+Buffer.from('admin:synthetic-test-only').toString('base64');
+ const child=spawn(process.execPath,['server.mjs'],{cwd:process.cwd(),env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_ADMIN_PASSWORD:'synthetic-test-only',CRM_BILLING_EMAIL:'0'},stdio:'ignore'});
+ t.after(async()=>{if(child.exitCode===null){child.kill('SIGTERM');await once(child,'exit')}rmSync(directory,{recursive:true,force:true})});
+ let ready=false;for(let n=0;n<40;n++){try{ready=(await fetch(origin+'/health')).ok;if(ready)break}catch{}await delay(100)}assert(ready);
+ const get=(path,headers={Authorization:auth})=>fetch(origin+path,{headers});
+ const post=(path,body,headers={Authorization:auth,Origin:origin})=>fetch(origin+'/admin/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ for(const path of ['/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
+ const html=await (await get('/admin/marketing')).text();assert.match(html,/id="marketing-link"/);assert.match(html,/id="automation-link"/);assert.match(html,/id="marketing-templates"/);assert.match(html,/id="billing-template"/);
+ const data={name:'QA invoice',kind:'transactional',subject:'Invoice {{reference}}',body:'Pay {{payment_link}}'};
+ assert.equal((await post('marketing/templates',data,{})).status,401);
+ assert.equal((await post('marketing/templates',data,{Authorization:auth})).status,403);
+ assert.equal((await post('marketing/templates',data,{Authorization:auth,Origin:'https://other.invalid'})).status,403);
+ const created=await post('marketing/templates',data);assert.equal(created.status,201);const template=await created.json();
+ const preview=await (await get('/admin/api/marketing/preview?'+new URLSearchParams({id:template.id}))).json();assert.match(preview.body,/Secure payment link/);
+ const draft={id:'qa-draft',kind:'invoice',contactId:'qa',description:'Synthetic invoice',amountMinor:1500,daysDue:14,templateId:template.id};
+ assert.equal((await post('billing/draft',draft)).status,201);assert.equal((await post('billing/draft',draft)).status,201);
+ assert.equal((await post('billing/draft',{...draft,templateId:'builtin-invoice_request'})).status,400);
+ const campaignTemplate=await (await post('marketing/templates',{...data,name:'Marketing',kind:'marketing'})).json();
+ assert.equal((await post('billing/draft',{...draft,id:'qa-unsafe',templateId:campaignTemplate.id})).status,400);
+ const records=await (await get('/admin/api/billing/records')).json();assert.equal(records.length,1);assert.equal(records[0].status,'local_draft');
+ const testResult=await post('marketing/test',{templateId:template.id,requestId:'synthetic',confirmation:'SEND TEST'});assert.equal(testResult.status,400);
+ assert.equal((await (await get('/admin/api/billing/notifications')).json()).active,false);
+});
