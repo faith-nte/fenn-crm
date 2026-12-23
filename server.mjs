@@ -1,6 +1,7 @@
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
 import {triggerDefinitions} from './marketing-automation.mjs';
+import {migrateCrmAutomation,crmEventHandlers,crmTriggers,listCrmWorkflows,saveCrmWorkflow,changeCrmWorkflow,duplicateCrmWorkflow,testCrmWorkflow,approveCrmJob,crmAutomationHistory,crmJobReview,crmAutomationAlerts,runCrmAutomation} from './crm-automation.mjs';
 import { buildReport, reportRange } from './reporting.mjs';
 import {migrateBilling,billingService,stripeConfig,verifyStripeEvent} from './stripe-billing.mjs';
 import {migrateBillingNotifications,billingNotificationService,billingNoticeConfig} from './billing-notifications.mjs';
@@ -62,7 +63,8 @@ const gmail = gmailProvider(db, googleCredentials, localSecret('gmail-encryption
 const email = conversationMail(db, gmail);
 migrateBillingNotifications(db);
 migrateOutbox(db);
-const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5)});
+migrateCrmAutomation(db);
+const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:crmEventHandlers});
 function processEvents(){
   try { events.drain(); } catch { console.warn('Native outbox unavailable. Check database health.'); }
 }
@@ -80,6 +82,12 @@ const notificationOptions = { verifyBooking:verifyNotificationBooking, email: !d
 let notificationTickRunning=false;
 async function notificationTick() { if (notificationTickRunning) return; notificationTickRunning=true; try { await runNotifications(db,notificationOptions); } catch (error) { console.error('Notification worker failed:',error.code || error.name); } finally { notificationTickRunning=false; } }
 if (!demo) setInterval(notificationTick,30000).unref();
+// Separate gate: non-billing external delivery requires approved mailbox and individual job approval.
+const crmAutomationOptions={enabled:!demo&&process.env.CRM_AUTOMATION_EMAIL==='1',approvedMailbox:process.env.CRM_AUTOMATION_MAILBOX||'',mail:email,mailbox:()=>gmail.mailbox(),verifyBooking:verifyNotificationBooking};
+let crmAutomationRunning=false;
+async function crmAutomationTick(){if(crmAutomationRunning)return;crmAutomationRunning=true;try{await runCrmAutomation(db,crmAutomationOptions)}catch{console.warn('CRM automation worker failed; will retry')}finally{crmAutomationRunning=false}}
+if(!demo)setInterval(crmAutomationTick,30000).unref();
+
 const bookings = bookingService(db, google, { demo });
 const getSchedule = () => setting(db, 'schedule', { ...defaultSchedule, enabled: demo });
 const getConnection = () => setting(db, 'googleCalendars');
@@ -201,10 +209,17 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db),variables});
       if(path==='/admin/api/marketing/template-history'){try{return json(response,templateHistory(db,url.searchParams.get('id')))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
-      if(path==='/admin/api/automation/definitions')return json(response,definitions(db,triggerDefinitions));
+      if(path==='/admin/api/automation/definitions'){
+        const data=definitions(db,triggerDefinitions);return json(response,{...data,triggers:[...data.triggers,...crmTriggers.map(id=>({id,label:({'contact.created':'New contact created','opportunity.created':'New enquiry / opportunity','opportunity.stage_changed':'Opportunity stage changed','appointment.booked':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.cancelled':'Appointment cancelled'})[id],name:id}))],jobs:crmAutomationHistory(db),alerts:crmAutomationAlerts(db).failedJobCount,deliveryEnabled:crmAutomationOptions.enabled});
+      }
       if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
       if(path==='/admin/api/automation/events')return json(response,eventHistory(db,url.searchParams.get('id')));
       if(path==='/admin/api/automation/dead-letters')return json(response,deadLetters(db,Number(url.searchParams.get('after'))||0));
+      if(path==='/admin/api/automation/crm-workflows')return json(response,{workflows:listCrmWorkflows(db),triggers:crmTriggers,deliveryEnabled:crmAutomationOptions.enabled});
+      if(path==='/admin/api/automation/crm-jobs')return json(response,crmAutomationHistory(db));
+      if(path==='/admin/api/automation/crm-alerts')return json(response,crmAutomationAlerts(db));
+      if(path==='/admin/api/automation/crm-job-review'){try{return json(response,crmJobReview(db,url.searchParams.get('id')))}catch{throw new BookingError(404,'Email job not found')}}
+
       if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
       if(path==='/admin/api/billing/records')return json(response,billing.list());
 
@@ -304,6 +319,21 @@ const server = createServer(async (request, response) => {
         try{return json(response,replay(db,payload),202)}
         catch{throw new BookingError(409,'Review the failed event and its replay count.')}
       }
+      if(path.startsWith('/admin/api/automation/crm-')){
+        if(!request.headers.origin)throw new BookingError(403,'Open automation from the CRM itself.');
+        const payload=await input(request);
+        try{
+         if(path.endsWith('/crm-workflows'))return json(response,saveCrmWorkflow(db,payload));
+         if(path.endsWith('/crm-status'))return json(response,changeCrmWorkflow(db,payload));
+         if(path.endsWith('/crm-duplicate'))return json(response,duplicateCrmWorkflow(db,payload.id));
+         if(path.endsWith('/crm-test'))return json(response,testCrmWorkflow(db,payload.id,payload.syntheticStage));
+         if(path.endsWith('/crm-approve')){
+          if(!demo&&!crmAutomationOptions.enabled)throw Error('CRM email delivery is disabled');
+          return json(response,approveCrmJob(db,payload));
+         }
+        }catch(e){throw new BookingError(400,e.message)}
+        throw new BookingError(404,'Unknown CRM automation action.');
+      }
       if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows','/admin/api/automation/definitions','/admin/api/automation/action'].includes(path)){
         if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change marketing and automation settings.');
         const payload=await input(request,64000);
@@ -311,8 +341,20 @@ const server = createServer(async (request, response) => {
           if(path.endsWith('/templates'))return json(response,saveTemplate(db,payload),201);
           if(path.endsWith('/duplicate'))return json(response,duplicateTemplate(db,payload.id),201);
           if(path.endsWith('/workflows'))return json(response,saveWorkflow(db,payload));
-          if(path.endsWith('/definitions'))return json(response,saveDefinition(db,payload,triggerDefinitions));
-          if(path.endsWith('/automation/action'))return json(response,definitionAction(db,payload,{render:id=>renderTemplate(templateVersion(db,id),sampleContext)}));
+          if(path.endsWith('/definitions')){
+           if(crmTriggers.includes(payload.trigger))return json(response,saveCrmWorkflow(db,{...payload,expectedVersion:payload.expectedRevision,stage:payload.stage||null,timing:payload.crmTiming||'immediate',offsetMs:(payload.delaySeconds||0)*1000}));
+           return json(response,saveDefinition(db,payload,triggerDefinitions));
+          }
+          if(path.endsWith('/automation/action')){
+           const w=listCrmWorkflows(db).find(x=>x.id===payload.id);
+           if(w){
+            if(w.version!==payload.expectedRevision)throw Error('Automation changed; refresh before editing');
+            if(payload.operation==='test'){const r=testCrmWorkflow(db,w.id,payload.syntheticStage);return json(response,{...r,conditionMet:r.conditionMatches,delaySeconds:r.offsetMs/1000})}
+            if(payload.operation==='duplicate')return json(response,duplicateCrmWorkflow(db,w.id));
+            return json(response,changeCrmWorkflow(db,{id:w.id,expectedVersion:w.version,status:({activate:'active',pause:'paused',archive:'archived'})[payload.operation]}));
+           }
+           return json(response,definitionAction(db,payload,{render:id=>renderTemplate(templateVersion(db,id),sampleContext)}));
+          }
           return json(response,await controlledTestSend(db,payload,{mail:email,gmail,enabled:!demo&&process.env.CRM_MARKETING_TEST_EMAIL==='1',recipient:process.env.CRM_MARKETING_TEST_RECIPIENT||''}));
         }catch(e){throw new BookingError(400,e.message)}
       }

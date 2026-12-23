@@ -1003,7 +1003,7 @@ async function marketingPage(){
  await load();await edit(null);await tab('templates');
 }
 async function automationPage(){
- const {templates}=await api('marketing/templates'),items=templates.filter(t=>t.kind==='transactional');
+ const {templates}=await api('marketing/templates'),items=templates;
  let rows=[],triggers=[],current=null,busy=false,dirty=false;
  const area=el('workflow-list'),editor=el('automation-editor'),form=el('automation-form');
  const buttons=[...form.querySelectorAll('[data-automation-operation]')];
@@ -1024,41 +1024,54 @@ async function automationPage(){
   const body=marketingNode('tbody');
   for(const d of visible){const tr=marketingNode('tr');if(current?.id===d.id&&!editor.hidden)tr.className='automation-selected';
    const name=marketingNode('td'),b=marketingNode('button',d.name,'outline automation-row-name');b.type='button';b.onclick=()=>{if(allowClose())edit(d)};name.append(b);
-   const event=marketingNode('td',triggerName(d.trigger)),template=marketingNode('td',d.action==='send_sms'?'SMS (draft only)':d.template_name||'Unavailable'),state=marketingNode('td');
+   const event=marketingNode('td',triggerName(d.trigger)),template=marketingNode('td',d.action==='send_sms'?'SMS (draft only)':d.action==='review'?'Internal review':d.template_name||'Unavailable'),state=marketingNode('td');
    state.append(marketingNode('span',title(d.status),'automation-pill automation-'+d.status));tr.append(name,event,template,state);body.append(tr);
   }table.append(body);const wrap=marketingNode('div',undefined,'table-wrap');wrap.append(table);area.append(wrap);
  }
+ const generic=()=>el('automation-trigger').value.includes('.');
  function controls(){
-  const sms=el('automation-action').value==='send_sms',delayed=el('automation-timing').value==='delayed';
-  el('automation-template-label').hidden=sms;el('automation-template').required=!sms;
-  el('automation-delay-label').hidden=!delayed;el('automation-delay').required=delayed;
-  el('automation-action-note').textContent=sms?'SMS can be saved and simulated, but billing SMS delivery is not configured.':'Only transactional templates are available for billing events. Delayed jobs are revalidated before delivery.';
+  const isCrm=generic(),opp=isCrm&&el('automation-trigger').value.startsWith('opportunity.'),appointment=['appointment.booked','appointment.rescheduled'].includes(el('automation-trigger').value);
+  const action=el('automation-action').value,timing=el('automation-timing').value,template=el('automation-template').value;
+  options(el('automation-action'),isCrm?[['review','Internal review'],['send_email','Send email (approval required)']]:[['send_email','Send email'],['send_sms','Send SMS (draft only)']]);
+  el('automation-action').value=(isCrm?['review','send_email']:['send_email','send_sms']).includes(action)?action:isCrm?'review':'send_email';
+  options(el('automation-timing'),[['immediate','Immediately'],['delayed','After a delay'],...(appointment?[['before_appointment','Before appointment']]:[])]);
+  el('automation-timing').value=timing==='before_appointment'&&!appointment?'immediate':timing||'immediate';
+  options(el('automation-template'),[['','Choose a template'],...items.filter(t=>isCrm||t.kind==='transactional').map(t=>[t.id,t.name])]);el('automation-template').value=template;
+  const email=el('automation-action').value==='send_email',delayed=el('automation-timing').value!=='immediate';
+  el('automation-template-label').hidden=!email;el('automation-template').required=email;
+  el('automation-delay-label').hidden=!delayed;el('automation-delay').required=delayed;el('automation-delay').max=isCrm?129600:10080;
+  el('automation-stage-label').hidden=!opp;el('automation-billing-condition-label').hidden=isCrm;el('automation-amount-label').hidden=isCrm;el('automation-amount').required=!isCrm;
+  el('automation-action-note').textContent=isCrm?'Email requires individual owner approval and separate delivery activation. Internal review never sends.':action==='send_sms'?'SMS can be saved and simulated, but billing SMS delivery is not configured.':'Only transactional templates are available for billing events. Delayed jobs are revalidated before delivery.';
  }
- function edit(d){
+  function edit(d){
   current=d;dirty=false;form.reset();editor.hidden=false;el('automation-preview').hidden=true;
   el('automation-heading').textContent=d?d.name:'Create Automation';
   el('automation-editor-status').textContent=d?title(d.status)+(d.status==='active'?' · Pause before changing configuration.':d.status==='archived'?' · Read-only; duplicate to reuse.':''):'New automations are saved as draft.';
   el('automation-name').value=d?.name||'';el('automation-description').value=d?.description||'';
   el('automation-trigger').value=d?.trigger||triggers[0]?.id||'';el('automation-condition').value=d?.condition_kind||'any';el('automation-amount').value=((d?.min_amount||0)/100).toFixed(2);
-  el('automation-action').value=d?.action||'send_email';el('automation-template').value=d?.template_id||'';el('automation-timing').value=d?.delay_seconds?'delayed':'immediate';el('automation-delay').value=d?.delay_seconds?d.delay_seconds/60:1;
+  controls();el('automation-stage').value=d?.crm_stage||'';el('automation-action').value=d?.action||'send_email';el('automation-template').value=d?.template_id||'';el('automation-timing').value=d?.crm_timing==='before_appointment'?'before_appointment':d?.delay_seconds?'delayed':'immediate';el('automation-delay').value=d?.delay_seconds?d.delay_seconds/60:1;
   const locked=d?.status==='active'||d?.status==='archived';el('automation-fields').disabled=locked;el('automation-trigger').disabled=!!d?.id.startsWith('legacy:');
   el('automation-save').hidden=locked;el('automation-save').textContent=d?'Save changes':'Save draft';
   for(const b of buttons){const op=b.dataset.automationOperation;b.hidden=!d||op==='activate'&&!['draft','paused'].includes(d.status)||op==='pause'&&d.status!=='active'||op==='archive'&&d.status==='archived'}
   status('automation-form-status','');controls();filters();el('automation-name').focus();
  }
- async function load(id){const data=await api('automation/definitions');rows=data.definitions;triggers=data.triggers;options(el('automation-trigger'),triggers.map(t=>[t.id,t.label]));options(el('automation-template'),[['','Choose a template'],...items.map(t=>[t.id,t.name])]);if(id){const d=rows.find(x=>x.id===id);if(d){if(d.status==='archived')el('automation-filter').value='all';edit(d)}}else filters()}
+ async function load(id){const data=await api('automation/definitions');rows=data.definitions;triggers=data.triggers;
+ const jobs=el('automation-crm-jobs');jobs.replaceChildren();el('automation-crm-review').hidden=true;el('automation-crm-status').textContent=(data.deliveryEnabled?'CRM email enabled; individual approval required.':'CRM email delivery disabled.')+' '+(data.alerts||0)+' failed jobs require attention.';
+ for(const j of data.jobs||[]){const line=marketingNode('div',j.trigger+' · '+j.state+' · '+(j.reason||'')+' · '+new Date(j.due_at).toLocaleString('en-GB'));
+  if(j.state==='held'){const b=marketingNode('button','Review email','outline');b.type='button';b.onclick=()=>run(async()=>{const v=await api('automation/crm-job-review?'+new URLSearchParams({id:j.id}));el('automation-crm-review').hidden=false;el('automation-crm-recipient').textContent=v.recipient||'Recipient no longer eligible';el('automation-crm-subject').textContent=v.subject||'';el('automation-crm-body').textContent=v.body||'';el('automation-crm-approve').disabled=!v.eligible||!data.deliveryEnabled;el('automation-crm-approve').onclick=()=>run(async()=>{if(!confirm('Approve this exact email to the shown recipient?'))return;await api('automation/crm-approve',{id:j.id,confirmation:'APPROVE EMAIL'});el('automation-crm-review').hidden=true;await load(current?.id)})});line.append(b)}jobs.append(line)}
+ options(el('automation-trigger'),triggers.map(t=>[t.id,t.label]));options(el('automation-template'),[['','Choose a template'],...items.map(t=>[t.id,t.name])]);if(id){const d=rows.find(x=>x.id===id);if(d){if(d.status==='archived')el('automation-filter').value='all';edit(d)}}else filters()}
  el('automation-search').oninput=filters;el('automation-filter').onchange=filters;
  el('automation-select').onchange=()=>{const d=rows.find(x=>x.id===el('automation-select').value);if(d&&allowClose())edit(d);else filters()};
  el('automation-new').onclick=()=>{if(allowClose())edit(null)};
  el('automation-close').onclick=()=>{if(allowClose()){editor.hidden=true;current=null;dirty=false;filters();el('automation-new').focus()}};
  form.oninput=()=>{dirty=true;controls()};
  const run=async fn=>{if(busy)return;busy=true;try{await fn()}catch(e){status('automation-form-status',e.message,true)}finally{busy=false}};
- form.onsubmit=e=>{e.preventDefault();run(async()=>{const d=await api('automation/definitions',{id:current?.id,expectedRevision:current?.revision,name:el('automation-name').value,description:el('automation-description').value,trigger:el('automation-trigger').value,conditionKind:el('automation-condition').value,minAmount:Math.round(Number(el('automation-amount').value)*100),action:el('automation-action').value,templateId:el('automation-template').value,delaySeconds:el('automation-timing').value==='delayed'?Number(el('automation-delay').value)*60:0});el('automation-search').value='';el('automation-filter').value='current';await load(d.id);status('automation-form-status','Configuration saved.');await historyView('automation-history')})};
+ form.onsubmit=e=>{e.preventDefault();run(async()=>{const d=await api('automation/definitions',{id:current?.id,expectedRevision:current?.revision,name:el('automation-name').value,description:el('automation-description').value,trigger:el('automation-trigger').value,conditionKind:el('automation-condition').value,minAmount:Math.round(Number(el('automation-amount').value)*100),action:el('automation-action').value,templateId:el('automation-template').value,stage:el('automation-stage').value,crmTiming:el('automation-timing').value==='delayed'?'delay':el('automation-timing').value,delaySeconds:el('automation-timing').value!=='immediate'?Number(el('automation-delay').value)*60:0});el('automation-search').value='';el('automation-filter').value='current';await load(d.id);status('automation-form-status','Configuration saved.');await historyView('automation-history')})};
  for(const b of buttons)b.onclick=()=>run(async()=>{
   if(!current)return;const op=b.dataset.automationOperation;if(dirty){status('automation-form-status','Save your configuration before using this action.',true);return}
   if(['activate','pause','archive'].includes(op)&&!confirm(op==='activate'?'Activate this automation? Live delivery remains separately gated.':op==='pause'?'Pause this automation? Previously queued jobs will not resume.':'Archive this automation? Previously queued jobs will not resume.'))return;
   const result=await api('automation/action',{id:current.id,expectedRevision:current.revision,operation:op});
-  if(op==='test'){el('automation-preview').hidden=false;el('automation-test-outcome').textContent=(result.conditionMet?'Sample conditions matched.':'Sample conditions did not match.')+' '+(result.delaySeconds?'Delay: '+result.delaySeconds/60+' minutes.':'Immediate.')+' No message sent.';el('automation-test-subject').textContent=result.preview?.subject||'SMS delivery not configured';el('automation-test-body').textContent=result.preview?.body||''}
+  if(op==='test'){el('automation-preview').hidden=false;el('automation-test-outcome').textContent=(result.conditionMet?'Sample conditions matched.':'Sample conditions did not match.')+' '+(result.delaySeconds?'Delay: '+result.delaySeconds/60+' minutes.':'Immediate.')+' No message sent.';el('automation-test-subject').textContent=result.preview?.subject||(current.action==='review'?'Internal review — no email':'SMS delivery not configured');el('automation-test-body').textContent=result.preview?.body||''}
   else{el('automation-search').value='';el('automation-filter').value=result.status==='archived'?'all':'current';await load(result.id);status('automation-form-status',op==='duplicate'?'Draft copy created.':'Status: '+title(result.status))}
   await Promise.all([historyView('automation-history'),refreshBillingNotices()]);
  });

@@ -60,8 +60,8 @@ export function migrateOutbox(db) {
       "'contact.updated'",'contacts')}
     ${capture('appointment','UPDATE OF state ON bookings',
       "NEW.state<>OLD.state AND NEW.state IN ('confirmed','released')","'appointment.'||NEW.state",'bookings')}
-    ${capture('rescheduled','UPDATE OF starts ON bookings',
-      "NEW.state='confirmed' AND OLD.state='confirmed' AND OLD.starts<>NEW.starts","'appointment.rescheduled'",'bookings')}
+    ${capture('rescheduled','UPDATE OF starts,ends ON bookings',
+      "NEW.state='confirmed' AND OLD.state='confirmed' AND (OLD.starts<>NEW.starts OR OLD.ends<>NEW.ends)","'appointment.rescheduled'",'bookings')}
     ${capture('growth','INSERT ON growth_outbox','1','NEW.event_type','pipeline','NEW.aggregate_id',{
       id:'NEW.id',at:'NEW.created_at',data:"json_object('stage',json_extract(NEW.payload,'$.stage'),'version',NEW.aggregate_version)"})}
     ${capture('billing','INSERT ON stripe_billing_records','1',"NEW.kind||'.created'",'billing')}
