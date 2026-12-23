@@ -709,6 +709,7 @@ async function reportingTools(){
       if(!data.length){details.append(make('p','No recorded rows in this period.','muted'));csvRows.push([title,'No recorded rows']);area.append(details);return}
       if(barIndex!==null){const max=Math.max(1,...data.map(r=>Number(r[barIndex])));for(const row of data){const line=make('div',undefined,'growth-report-row'),bar=make('progress');bar.max=max;bar.value=Number(row[barIndex]);bar.setAttribute('aria-label',row[0]+': '+row[barIndex]);line.append(make('span',row[0]),bar,make('span',row[barIndex]));details.append(line)}}
       const wrap=make('div',undefined,'fenn-report-table'),table=make('table'),caption=make('caption',title),head=make('thead'),tr=make('tr'),body=make('tbody');
+      wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label',title+' table');
       for(const h of headers){const th=make('th',h);th.scope='col';tr.append(th)}head.append(tr);
       for(const row of data){const tr=make('tr');for(const item of row)tr.append(make('td',display(item)));body.append(tr)}
       table.append(caption,head,body);wrap.append(table);details.append(wrap);area.append(details);csvRows.push([title,...headers],...data.map(r=>[title,...r.map(display)]));
