@@ -70,10 +70,13 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
   const selected=chooseTemplate(db,type,recordId);if(!selected||selected.activatedAt&&(!Number.isFinite(eventAt)||selected.activatedAt>eventAt))return;
   const t=now(),dedupType=type==='renewal_receipt'?'payment_receipt':type,k=[mode,a,dedupType,p,period].join('|');
   const result=db.prepare('INSERT OR IGNORE INTO billing_notice_jobs(key,mode,account_id,type,provider_id,period_end,created_at,next_at,template_id,template_version,condition_kind,min_amount,automation_id,automation_activation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(k,mode,a,type,p,period,t,t+selected.delaySeconds*1000,selected.template.id,selected.template.version,selected.conditionKind,selected.minAmount,selected.automationId,selected.activation);
-  if(result.changes)audit(db,{key:k,type},'pending','Verified trigger queued',t);
+  if(result.changes){
+    const {state}=db.prepare('SELECT state FROM billing_notice_jobs WHERE key=?').get(k);
+    audit(db,{key:k,type},state,'Verified trigger queued',t);
+  }
  }
  function cancelReminders(mode,a,p,types,reason){
-  const rows=db.prepare("SELECT * FROM billing_notice_jobs WHERE mode=? AND account_id=? AND provider_id=? AND state IN ('pending','sending')").all(mode,a,p);
+  const rows=db.prepare("SELECT * FROM billing_notice_jobs WHERE mode=? AND account_id=? AND provider_id=? AND state IN ('awaiting_event','pending','sending')").all(mode,a,p);
   for(const j of rows)if(types.includes(j.type))update(j,j.state==='sending'||j.body?'uncertain':'skipped',reason);
  }
  function captureStripeEvent(e,a){

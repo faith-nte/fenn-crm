@@ -942,8 +942,39 @@ function marketingNode(tag,value,cls){
 async function loadBillingTemplates(){
  try{const {templates}=await api('marketing/templates');const select=el('billing-template');select.replaceChildren(new Option('Use workflow default',''));for(const t of templates.filter(x=>x.kind==='transactional'))select.add(new Option(t.name,t.id));}catch(e){status('billing-form-status','Templates unavailable. Default workflow can still be used.');}
 }
+async function eventView(area){
+ const [events,failed]=await Promise.all([api('automation/events'),api('automation/dead-letters')]);
+ const details=marketingNode('details');
+ details.append(marketingNode('summary','Event history · '+failed.length+(failed.length===100?'+':'')+' dead letters'));
+ for(const item of failed){
+  const line=marketingNode('p',item.type+' · '+item.id+' · '+item.reason+' · ');
+  const button=marketingNode('button','Replay');
+  button.type='button';
+  button.onclick=async()=>{
+   if(!confirm('Retry this failed event using its original delivery key? '+item.id))return;
+   button.disabled=true;
+   try{
+    await api('automation/replay',{eventId:item.id,expectedReplay:item.replays,confirmation:'REPLAY'});
+    await historyView('automation-history');
+   }catch{button.textContent='Replay unavailable. Refresh history.'}
+  };
+  line.append(button);details.append(line);
+ }
+ const table=marketingNode('table'),head=marketingNode('tr');
+ for(const label of ['Time','Event','State','Retries','Replays','Reason','Correlation ID','Event ID'])head.append(marketingNode('th',label));
+ table.append(head);
+ for(const e of events){
+  const row=marketingNode('tr');
+  for(const value of [new Date(e.at).toLocaleString('en-GB'),e.type,e.status,Math.max(0,e.attempt-1),e.replay,e.reason||'—',e.correlation_id,e.event_id])
+   row.append(marketingNode('td',value));
+  table.append(row);
+ }
+ const wrap=marketingNode('div',undefined,'table-wrap');
+ wrap.append(table);details.append(wrap);area.append(details);
+}
 async function historyView(id){
  const area=el(id),rows=await api('automation/history');area.replaceChildren();
+ if(id==='automation-history')await eventView(area);
  if(!rows.length){area.append(marketingNode('p','No workflow executions recorded yet.','muted'));return}
  const table=marketingNode('table'),head=marketingNode('thead'),h=marketingNode('tr');
  for(const t of ['Time','Trigger','State','Reason'])h.append(marketingNode('th',t));head.append(h);table.append(head);

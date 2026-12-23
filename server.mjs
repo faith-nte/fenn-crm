@@ -1,3 +1,4 @@
+import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
 import {triggerDefinitions} from './marketing-automation.mjs';
 import { buildReport, reportRange } from './reporting.mjs';
@@ -60,6 +61,13 @@ const google = googleCalendar(db, googleCredentials, localSecret('calendar-encry
 const gmail = gmailProvider(db, googleCredentials, localSecret('gmail-encryption-key'));
 const email = conversationMail(db, gmail);
 migrateBillingNotifications(db);
+migrateOutbox(db);
+const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5)});
+function processEvents(){
+  try { events.drain(); } catch { console.warn('Native outbox unavailable. Check database health.'); }
+}
+processEvents();
+setInterval(processEvents,2000).unref();
 const noticeLiveConfig=billingNoticeConfig();
 const billingNotices=billingNotificationService(db,{config:billingConfig,live:noticeLiveConfig,mail:email,gmail});
 if(!demo)setInterval(()=>billingNotices.tick().catch(()=>console.warn('Billing notification worker failed; will retry')),30000).unref();
@@ -156,6 +164,23 @@ const server = createServer(async (request, response) => {
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
     }
+    if(path==='/automation/webhook' && method==='POST'){
+      const chunks=[];
+      let size=0;
+      for await(const chunk of request){
+        size+=chunk.length;
+        if(size>4096)throw new BookingError(413,'Event too large');
+        chunks.push(chunk);
+      }
+      try {
+        const accepted=receiveWebhook(db,Buffer.concat(chunks),request.headers['x-event-signature'],
+          request.headers['x-event-timestamp'],{key:process.env.CRM_EVENT_WEBHOOK_KEY,scope:process.env.CRM_EVENT_WEBHOOK_SCOPE});
+        return json(response,accepted,accepted.duplicate?200:202);
+      } catch(error) {
+        if(error.code==='ERR_SQLITE_ERROR')throw new BookingError(503,'Event storage unavailable');
+        throw new BookingError(403,'Event rejected');
+      }
+    }
     if(path==='/stripe/webhook'&&method==='POST'){
   
       const chunks=[];let bytes=0;for await(const chunk of request){bytes+=chunk.length;if(bytes>1048576)throw new BookingError(413,'Payload too large');chunks.push(chunk)}
@@ -178,6 +203,8 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/automation/definitions')return json(response,definitions(db,triggerDefinitions));
       if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
+      if(path==='/admin/api/automation/events')return json(response,eventHistory(db,url.searchParams.get('id')));
+      if(path==='/admin/api/automation/dead-letters')return json(response,deadLetters(db,Number(url.searchParams.get('after'))||0));
       if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
       if(path==='/admin/api/billing/records')return json(response,billing.list());
 
@@ -271,6 +298,12 @@ const server = createServer(async (request, response) => {
       }
     }
     if (method === 'POST') {
+      if(path==='/admin/api/automation/replay'){
+        if(request.headers.origin!==origin)throw new BookingError(403,'Owner origin required');
+        const payload=await input(request,1024);
+        try{return json(response,replay(db,payload),202)}
+        catch{throw new BookingError(409,'Review the failed event and its replay count.')}
+      }
       if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows','/admin/api/automation/definitions','/admin/api/automation/action'].includes(path)){
         if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change marketing and automation settings.');
         const payload=await input(request,64000);
