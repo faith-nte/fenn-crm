@@ -153,8 +153,9 @@
  <label>Description<textarea id="automation-description" rows="3" maxlength="2000"></textarea></label>
  <div class="automation-form-grid">
  <label>Event trigger<select id="automation-trigger" required></select></label>
- <label>Record condition<select id="automation-condition"><option value="any">Any linked billing record</option><option value="invoice">One-off invoice</option><option value="subscription">Subscription</option></select></label>
- <label>Minimum amount (£)<input id="automation-amount" type="number" min="0" max="999999.99" step="0.01" required value="0"></label>
+ <label id="automation-billing-condition-label">Record condition<select id="automation-condition"><option value="any">Any linked billing record</option><option value="invoice">One-off invoice</option><option value="subscription">Subscription</option></select></label>
+ <label id="automation-amount-label">Minimum amount (£)<input id="automation-amount" type="number" min="0" max="999999.99" step="0.01" required value="0"></label>
+ <label id="automation-stage-label" hidden>Opportunity stage<select id="automation-stage"><option value="">Any stage</option><option value="new">New</option><option value="qualified">Qualified</option><option value="consultation">Consultation</option><option value="proposal">Proposal</option><option value="won">Won</option><option value="lost">Lost</option></select></label>
  <label>Action<select id="automation-action"><option value="send_email">Send email</option><option value="send_sms">Send SMS (draft only)</option></select></label>
  <label id="automation-template-label">Marketing template<select id="automation-template" required></select></label>
  <label>Execution timing<select id="automation-timing"><option value="immediate">Immediately</option><option value="delayed">After a delay</option></select></label>
@@ -168,6 +169,7 @@
  </section>
  <section class="card automation-panel"><details><summary>Delivery settings and connection status</summary><p class="muted">Automation activation does not enable global live delivery.</p>
  <div class="section-heading"><p id="billing-notice-status" role="status">Checking connection…</p><button type="button" class="outline" id="billing-notice-refresh">Refresh</button></div><div id="billing-notice-connections" class="billing-notice-connections"></div><p id="billing-notice-counts" class="muted"></p></details></section>
+ <section class="card automation-panel"><h2>Native CRM jobs</h2><p id="automation-crm-status" role="status"></p><div id="automation-crm-jobs"></div><div id="automation-crm-review" hidden><h3>Review message</h3><p id="automation-crm-recipient"></p><strong id="automation-crm-subject"></strong><pre id="automation-crm-body"></pre><button type="button" class="outline" id="automation-crm-approve">Approve email</button></div></section>
  <section class="card automation-panel"><h2>Execution and audit history</h2><div id="automation-history"></div></section>
  </section>
      <section id="payments" hidden>

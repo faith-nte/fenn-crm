@@ -7,11 +7,14 @@ export function migrateDefinitions(db,triggers){
  db.exec(`CREATE TABLE IF NOT EXISTS automation_definitions(
  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('draft','active','paused','archived')),
- action TEXT NOT NULL CHECK(action IN ('send_email','send_sms')), template_id TEXT REFERENCES marketing_templates(id),
+ action TEXT NOT NULL CHECK(action IN ('send_email','send_sms','review')), template_id TEXT REFERENCES marketing_templates(id),
  condition_kind TEXT NOT NULL, min_amount INTEGER NOT NULL, delay_seconds INTEGER NOT NULL DEFAULT 0,
  revision INTEGER NOT NULL DEFAULT 1, activation INTEGER NOT NULL DEFAULT 1, activated_at INTEGER NOT NULL DEFAULT 0,
- created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+ created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ crm_stage TEXT,crm_timing TEXT,crm_active_after_rowid INTEGER);
  CREATE UNIQUE INDEX IF NOT EXISTS automation_active_trigger ON automation_definitions(trigger) WHERE status='active';`);
+ const columns=new Set(db.prepare("PRAGMA table_info(automation_definitions)").all().map(c=>c.name));
+ for(const [name,type] of [["crm_stage","TEXT"],["crm_timing","TEXT"],["crm_active_after_rowid","INTEGER"]])if(!columns.has(name))db.exec("ALTER TABLE automation_definitions ADD COLUMN "+name+" "+type);
  for(const t of triggers)db.prepare(`INSERT OR IGNORE INTO automation_definitions(id,name,description,trigger,status,action,template_id,condition_kind,min_amount,created_at,updated_at)
  SELECT ?,?,?,trigger,CASE enabled WHEN 1 THEN 'active' ELSE 'paused' END,action,template_id,condition_kind,min_amount,updated_at,updated_at FROM native_workflows WHERE trigger=?`).run(legacyId(t.id),t.label,t.trigger,t.id);
 }
@@ -41,6 +44,7 @@ function validated(db,input,triggers){
 export function saveDefinition(db,input,triggers,at=Date.now()){
  return transaction(db,()=>{
   const values=validated(db,input,triggers),old=input.id?checked(db,input):null,id=old?.id||randomUUID();
+  if(old?.crm_timing)throw Error('Use the CRM automation definition editor');
   if(old?.status==='archived')throw Error('Archived automations are read-only; duplicate to edit');
   if(old?.status==='active')throw Error('Pause the automation before editing its configuration');
   if(old?.id.startsWith('legacy:')&&old.trigger!==input.trigger)throw Error('Duplicate this original blueprint to change its trigger');
@@ -52,6 +56,7 @@ export function saveDefinition(db,input,triggers,at=Date.now()){
 export function definitionAction(db,input,{render,at=Date.now()}={}){
  return transaction(db,()=>{
   const d=checked(db,input),operation=input.operation;
+  if(d.crm_timing)throw Error('Use the CRM automation definition editor');
   if(operation==='test'){
    const result=d.action==='send_email'?render(d.template_id):null;
    const matches=d.condition_kind==='any'||d.condition_kind===(d.trigger.startsWith('subscription_')||d.trigger==='renewal_receipt'?'subscription':'invoice');

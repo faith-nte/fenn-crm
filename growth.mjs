@@ -46,7 +46,7 @@ export function migrateGrowth(db) {
 function emit(db,opp,kind,t) {
  // Only identifiers and stage, never contact email, name, notes or message text.
  const payload={schemaVersion:1,eventType:kind,opportunityId:opp.id,stage:opp.stage,version:opp.version};
- db.prepare('INSERT INTO growth_outbox(id,event_type,aggregate_id,aggregate_version,payload,created_at) VALUES(?,?,?,?,?,?)').run(randomUUID(),kind,opp.id,opp.version,JSON.stringify(payload),t);
+ db.prepare("INSERT INTO growth_outbox(id,event_type,aggregate_id,aggregate_version,payload,created_at,state) VALUES(?,?,?,?,?,?,'pending')").run(randomUUID(),kind,opp.id,opp.version,JSON.stringify(payload),t);
 }
 function get(db,oppId){return db.prepare('SELECT * FROM opportunities WHERE id=?').get(id(oppId))}
 export function createOpportunity(db,input,t=now()) {
