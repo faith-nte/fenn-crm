@@ -1,0 +1,891 @@
+const el = (id) => document.getElementById(id);
+const page = {
+  '/admin/pipeline':'pipeline',
+  '/admin/calendar':'calendar', '/admin/conversations':'conversations', '/admin/payments':'payments',
+}[location.pathname] || (new URLSearchParams(location.search).get('view') === 'dashboard' ? 'dashboard' : 'contacts');
+
+async function api(segment, data) {
+  const response = await fetch('/admin/api/' + segment, data === undefined ? {} : {
+    method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+function cell(text) {
+  const item = document.createElement('td');
+  item.textContent = text;
+  return item;
+}
+
+function status(id, message, failed = false) {
+  const p = el(id);
+  p.textContent = message;
+  p.classList.toggle('error', failed);
+}
+
+function textFromValue(value) {
+  const html = new DOMParser().parseFromString(String(value ?? ''), 'text/html');
+  return html.body.textContent.trim();
+}
+
+async function showContact(row) {
+  const dialog = el('contact-dialog');
+  dialog.dataset.contact = row.id;
+  const conversations = el('contact-conversations');
+  conversations.hidden = true;
+  el('contact-name').textContent = row.name;
+  el('contact-company').textContent = row.email || row.phone;
+  for (const id of ['contact-notes','contact-tasks']) el(id).replaceChildren();
+  status('contact-detail-status', 'Loading contact history…');
+  dialog.showModal();
+  try {
+    const detail = await api('contacts/' + row.id);
+    if (dialog.dataset.contact !== row.id) return;
+    if (detail.conversations) {
+      conversations.href = '/admin/conversations?' + new URLSearchParams({ contact:row.id });
+      conversations.textContent = `View conversations (${detail.conversations})`;
+      conversations.hidden = false;
+    }
+    for (const [id, items, empty] of [
+      ['contact-notes',detail.notes,'No imported notes.'], ['contact-tasks',detail.tasks,'No imported tasks.'],
+    ]) {
+      const list = el(id);
+      for (const value of items) {
+        const li = document.createElement('li');
+        li.textContent = textFromValue(value.body || value.title || value.note);
+        if (li.textContent) list.append(li);
+      }
+      if (!list.children.length) {
+        const li = document.createElement('li');
+        li.textContent = empty;
+        list.append(li);
+      }
+    }
+    if (detail.company) el('contact-company').textContent = [detail.company,row.email].filter(Boolean).join(' · ');
+    status('contact-detail-status', detail.dnd ? 'Do not disturb is enabled for this contact.' : '');
+  } catch (error) {
+    if (dialog.dataset.contact === row.id) status('contact-detail-status', error.message, true);
+  }
+}
+
+async function contactsPage() {
+  const search = el('contact-search');
+  const body = el('contact-rows');
+  let offset = 0;
+  let generation = 0;
+  let debounce;
+  async function load() {
+    const thisRun = ++generation;
+    try {
+      const found = await api('contacts?' + new URLSearchParams({ q:search.value, offset }));
+      if (thisRun !== generation) return;
+      el('contact-total').textContent = found.total + (found.total === 1 ? ' contact' : ' contacts');
+      el('page-label').textContent = found.total ? `${found.offset + 1}–${found.offset + found.contacts.length} of ${found.total}` : 'No matching contacts';
+      el('page-previous').disabled = offset <= 0;
+      el('page-next').disabled = offset + found.contacts.length >= found.total;
+      body.replaceChildren();
+      for (const contact of found.contacts) {
+        const tr = document.createElement('tr');
+        const name = cell('');
+        const show = document.createElement('button');
+        show.type = 'button';
+        show.className = 'text-button contact-name';
+        show.textContent = contact.name;
+        show.onclick = () => showContact(contact);
+        name.append(show);
+        tr.append(name,cell(contact.email || '—'),cell(contact.phone || '—'),cell(contact.tags.join(', ') || '—'));
+        body.append(tr);
+      }
+    } catch (error) { status('import-status',error.message,true); }
+  }
+  search.oninput = () => { offset = 0; generation++; clearTimeout(debounce); debounce = setTimeout(load,200); };
+  el('page-previous').onclick = () => { offset = Math.max(0,offset - 50); load(); };
+  el('page-next').onclick = () => { offset += 50; load(); };
+
+  async function runImport(action) {
+    for (const id of ['import-file','import-archive']) el(id).disabled = true;
+    status('import-status','Importing contacts…');
+    try {
+      const result = await action();
+      offset = 0;
+      search.value = '';
+      await load();
+      status('import-status',`Imported ${result.total} contacts. ${result.added} added and ${result.updated} updated.`);
+    } catch (error) { status('import-status',error.message,true); }
+    finally { for (const id of ['import-file','import-archive']) el(id).disabled = false; }
+  }
+  el('import-archive').onclick = () => runImport(() => api('import-archive',{}));
+  const file = el('contact-file');
+  el('import-file').onclick = () => file.click();
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = '';
+    if (!selected) return;
+    runImport(async () => {
+      if (selected.size > 8_000_000) throw new Error('Choose a JSON file no larger than 8 MB.');
+      let data;
+      try { data = JSON.parse(await selected.text()); }
+      catch { throw new Error('Choose a valid HighLevel contacts JSON file.'); }
+      return api('import',data);
+    });
+  };
+  await load();
+}
+
+async function calendarPage() {
+  const settings = await api('settings');
+  const form = el('schedule-form');
+  const numbers = ['duration','interval','before','after','notice','horizon'];
+  for (const name of ['title','timezone','start','end',...numbers]) form.elements[name].value = settings.schedule[name];
+  form.elements.enabled.checked = settings.schedule.enabled;
+  const weekdayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  for (const day of [1,2,3,4,5,6,0]) {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.name = 'day';
+    box.value = day;
+    box.checked = settings.schedule.days.includes(day);
+    label.className = 'check';
+    label.append(box,weekdayNames[day]);
+    el('weekdays').append(label);
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const values = new FormData(form);
+    const payload = Object.fromEntries(values);
+    for (const name of numbers) payload[name] = Number(payload[name]);
+    payload.days = values.getAll('day').map(Number);
+    payload.enabled = form.elements.enabled.checked;
+    const submit = form.querySelector('button[type=submit]');
+    submit.disabled = true;
+    try { await api('settings',payload); status('schedule-status','Booking settings saved.'); }
+    catch (error) { status('schedule-status',error.message,true); }
+    finally { submit.disabled = false; }
+  };
+  const connect = el('google-connect');
+  connect.hidden = !settings.configured;
+  if (settings.connected) connect.textContent = 'Reconnect Google Calendar';
+  status('google-status', settings.demo
+    ? 'Local test mode. Bookings stay in this test database.'
+    : settings.connected ? 'Google Calendar is connected. Choose the calendars to use.'
+      : settings.configured ? 'Connect your account to check availability and create appointments.'
+        : 'Google OAuth credentials are required on the server before you can connect an account.');
+  if (new URLSearchParams(location.search).get('google') === 'failed') {
+    status('google-status','Google connection failed. Check your settings or reconnect.',true);
+  }
+
+  if (settings.connected) {
+    try {
+      const calendars = await api('google-calendars');
+      const select = el('google-target');
+      const conflictList = el('google-conflicts');
+      for (const calendar of calendars) {
+        if (calendar.writable) select.append(new Option(calendar.summary || calendar.id,calendar.id));
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = calendar.id;
+        box.checked = settings.connection?.conflicts.includes(calendar.id) ?? false;
+        label.className = 'check';
+        label.append(box,calendar.summary || calendar.id);
+        conflictList.append(label);
+      }
+      if (settings.connection?.target) select.value = settings.connection.target;
+      if (select.options.length) {
+        const picker = el('calendars-form');
+        picker.hidden = false;
+        picker.onsubmit = async (event) => {
+          event.preventDefault();
+          const submit = picker.querySelector('button[type=submit]');
+          submit.disabled = true;
+          try {
+            const conflicts = [...conflictList.querySelectorAll('input:checked')].map((box) => box.value);
+            await api('google-calendars',{ target:select.value, conflicts });
+            status('google-status','Calendar choices saved and availability access verified.');
+          } catch (error) { status('google-status',error.message,true); }
+          finally { submit.disabled = false; }
+        };
+      } else status('google-status','Google did not return a writable calendar.',true);
+    } catch (error) { status('google-status',error.message,true); }
+  }
+
+  try {
+      const notifications = await api('notifications');
+      const summary = notifications.jobs.map(item => item.channel + ' ' + item.state + ': ' + item.count).join(' · ');
+      status('notification-status', 'Email delivery: ' + (notifications.emailEnabled ? 'enabled' : 'disabled') + ' · SMS delivery: ' + (notifications.smsEnabled ? 'enabled' : 'disabled') + (summary ? ' · ' + summary : ' · No queued notifications'));
+    } catch { status('notification-status', 'Notification status unavailable.'); }
+    const booked = await api('appointments');
+  if (!booked.length) status('appointments-status','No appointments have been booked through this CRM yet.');
+  const date = new Intl.DateTimeFormat('en-GB',{ timeZone:settings.schedule.timezone,dateStyle:'medium',timeStyle:'short' });
+  for (const item of booked) {
+    const tr = document.createElement('tr');
+    tr.append(cell(date.format(item.starts)),cell([item.name,item.email].join(' · ')),
+      cell(item.state === 'confirmed' ? 'Confirmed' : 'Pending Calendar confirmation'));
+    el('booking-rows').append(tr);
+  }
+}
+
+const messageDate = new Intl.DateTimeFormat('en-GB', { dateStyle:'medium', timeStyle:'short' });
+const channelLabels = {
+  TYPE_EMAIL:'Email', TYPE_CUSTOM_EMAIL:'Email', TYPE_SMS:'SMS', TYPE_CALL:'Call',
+  TYPE_LIVE_CHAT:'Live chat', TYPE_LIVE_CHAT_INFO_MESSAGE:'Live chat activity', TYPE_FACEBOOK:'Facebook',
+};
+
+function labelForChannel(channel) {
+  return channelLabels[channel] || channel.replace(/^TYPE_(?:ACTIVITY_)?/, '').replaceAll('_', ' ').toLowerCase()
+    .replace(/^./, (letter) => letter.toUpperCase()) || 'Activity';
+}
+
+function messageText(body, contentType) {
+  if (contentType.toLowerCase().startsWith('text/plain') ||
+    !(/text\/html/i.test(contentType) || /<(?:html|div|p|br|table|span|a)\b/i.test(body))) return body;
+  const template = document.createElement('template');
+  template.innerHTML = body;
+  for (const node of template.content.querySelectorAll('script, style, template, head, title')) node.remove();
+  for (const node of template.content.querySelectorAll('br, p, div, li, tr, blockquote, h1, h2, h3, h4')) {
+    if (node.tagName === 'BR') node.replaceWith('\n');
+    else node.after('\n');
+  }
+  for (const node of template.content.querySelectorAll('td, th')) node.after(' ');
+  return template.content.textContent.replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function renderMessage(message, reply) {
+  const item = document.createElement('li');
+  item.className = 'inbox-message';
+  item.dataset.direction = message.direction;
+  const meta = document.createElement('header');
+  const label = document.createElement('strong');
+  const direction = { inbound:'Received', outbound:'Sent' }[message.direction];
+  label.textContent = [labelForChannel(message.channel), direction].filter(Boolean).join(' · ');
+  const time = document.createElement('time');
+  time.dateTime = new Date(message.sentAt).toISOString();
+  time.textContent = messageDate.format(message.sentAt);
+  meta.append(label, time);
+  item.append(meta);
+  if (message.subject) {
+    const subject = document.createElement('p');
+    subject.className = 'message-subject';
+    subject.textContent = message.subject;
+    item.append(subject);
+  }
+  const body = document.createElement('p');
+  body.className = 'message-body';
+  body.textContent = messageText(message.body, message.contentType) ||
+    (message.status ? `Status: ${message.status}` : 'No message text in the export.');
+  item.append(body);
+  for (const [index, attachment] of message.attachments.entries()) {
+    const link = document.createElement('a');
+    link.className = 'text-button';
+    link.href = attachment;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `Open attachment ${index + 1} (new tab)`;
+    item.append(link);
+  }
+  if (reply && ['TYPE_EMAIL','TYPE_CUSTOM_EMAIL'].includes(message.channel)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-button';
+    button.textContent = 'Reply';
+    button.onclick = () => reply(message);
+    item.append(button);
+  }
+  return item;
+}
+
+async function setupInboxEmail() {
+  const { configured, mailbox } = await api('email/settings');
+  const connect = el('gmail-connect');
+  connect.hidden = !configured;
+  if (mailbox) connect.textContent = 'Reconnect Gmail';
+  el('email-account-status').textContent = mailbox ? 'Gmail · ' + mailbox : 'Connect Gmail to send and reply from the inbox.';
+  if (new URLSearchParams(location.search).get('gmail') === 'failed') {
+    status('email-sync-status', 'Gmail could not be connected. Enable the Gmail API in Google Cloud and allow the requested access.', true);
+  }
+  if (!mailbox) return null;
+
+  const dialog = el('email-dialog');
+  const form = el('email-form');
+  const submit = el('email-submit');
+  const close = el('email-close');
+  const search = el('email-contact-search');
+  const select = el('email-contact-select');
+  const subject = form.elements.subject;
+  let draft;
+  let searchGeneration = 0;
+  let debounce;
+  let sending = false;
+
+  async function loadContacts(openDraft) {
+    const run = ++searchGeneration;
+    try {
+      const result = await api('contacts?' + new URLSearchParams({ q:search.value }));
+      if (draft !== openDraft || run !== searchGeneration) return;
+      select.replaceChildren(new Option('Choose a contact', ''));
+      for (const contact of result.contacts) {
+        if (contact.email) select.append(new Option(contact.name + ' · ' + contact.email, contact.id));
+      }
+      status('email-compose-status', select.options.length === 1 ? 'No matching contacts with an email address.' : '');
+    } catch (error) {
+      if (draft === openDraft && run === searchGeneration) status('email-compose-status', error.message, true);
+    }
+  }
+
+  search.oninput = () => {
+    clearTimeout(debounce);
+    searchGeneration++;
+    select.replaceChildren(new Option('Searching…', ''));
+    const openDraft = draft;
+    debounce = setTimeout(() => loadContacts(openDraft), 180);
+  };
+  close.onclick = () => dialog.close();
+  dialog.addEventListener('cancel', (event) => { if (sending) event.preventDefault(); });
+  dialog.addEventListener('close', () => { draft = null; });
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!draft || sending) return;
+    const contactId = draft.contact?.id || select.value;
+    if (!contactId) {
+      status('email-compose-status', 'Choose the contact to email.', true);
+      return;
+    }
+    sending = true;
+    submit.disabled = close.disabled = true;
+    status('email-compose-status', 'Sending through Gmail…');
+    try {
+      const result = await api('email/send', {
+        requestId:draft.requestId, contactId, conversationId:draft.conversationId, replyTo:draft.replyTo,
+        subject:subject.value, body:form.elements.body.value,
+      });
+      location.assign('/admin/conversations?' + new URLSearchParams({ thread:result.conversationId, sent:'yes' }));
+    } catch (error) {
+      status('email-compose-status', error.message, true);
+    } finally {
+      sending = false;
+      submit.disabled = close.disabled = false;
+    }
+  };
+
+  async function open(contact = null, conversationId = '', message = null) {
+    if (dialog.open || sending) return;
+    clearTimeout(debounce);
+    const openDraft = { contact, conversationId, requestId:crypto.randomUUID(), replyTo:'' };
+    draft = openDraft;
+    form.reset();
+    subject.readOnly = false;
+    submit.disabled = false;
+    el('email-recipient-label').hidden = !contact;
+    el('email-recipient').value = contact?.email || '';
+    el('email-contact-picker').hidden = Boolean(contact);
+    select.required = !contact;
+    el('email-title').textContent = message ? 'Reply to email' : 'New email';
+    el('email-from').textContent = 'From ' + mailbox;
+    status('email-reply-note', '');
+    status('email-compose-status', '');
+    if (!contact) select.replaceChildren(new Option('Loading contacts…', ''));
+    dialog.showModal();
+    if (!contact) await loadContacts(openDraft);
+    if (!message) return;
+    submit.disabled = true;
+    status('email-reply-note', 'Looking for the original email in Gmail…');
+    try {
+      const original = await api('email/reply?' + new URLSearchParams({ contact:contact.id, conversation:conversationId, message:message.id }));
+      if (draft !== openDraft) return;
+      if (original.canReply) {
+        subject.value = original.subject;
+        subject.readOnly = true;
+        draft.replyTo = message.id;
+        status('email-reply-note', 'This reply will stay in the original Gmail thread.');
+      } else {
+        el('email-title').textContent = 'New email';
+        subject.value = message.subject && (/^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject);
+        status('email-reply-note', 'The original email could not be matched in Gmail. Sending will start a new email.');
+      }
+      submit.disabled = false;
+    } catch (error) {
+      if (draft === openDraft) status('email-reply-note', error.message, true);
+    }
+  }
+
+  const compose = el('email-compose');
+  compose.hidden = false;
+  compose.onclick = () => open();
+  return { open };
+}
+
+async function conversationsPage() {
+  const params = new URLSearchParams(location.search);
+  const search = params.get('q') ?? '';
+  const contact = params.get('contact') ?? '';
+  const offset = params.get('offset') ?? '';
+  el('conversation-search').value = search;
+  if (params.get('sent') === 'yes') status('email-sync-status', 'Email sent via Gmail.');
+  const emailSettings = setupInboxEmail().catch((error) => {
+    status('email-sync-status', error.message, true);
+    return null;
+  });
+  el('all-conversations').hidden = !contact;
+  params.delete('thread');
+  params.delete('sent');
+  params.delete('gmail');
+  const inboxUrl = (values = {}) => {
+    const target = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) target.set(key, value);
+    return '/admin/conversations?' + target;
+  };
+  status('conversation-status', 'Loading conversations…');
+  const found = await api('conversations?' + new URLSearchParams({ q:search, contact, offset }));
+  const selected = new URLSearchParams(location.search).get('thread') || (contact && found.total === 1 && found.threads[0]?.id);
+  const list = el('conversation-list');
+  status('conversation-status', found.total
+    ? `${found.total} imported conversation${found.total === 1 ? '' : 's'}`
+    : search ? 'No matching conversations.' : 'No imported conversations.');
+  for (const thread of found.threads) {
+    const row = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = inboxUrl({ thread:thread.id });
+    if (thread.id === selected) link.setAttribute('aria-current', 'true');
+    const name = document.createElement('strong');
+    name.textContent = thread.name;
+    const summary = document.createElement('span');
+    summary.textContent = thread.subject || labelForChannel(thread.channel);
+    const time = document.createElement('time');
+    time.dateTime = new Date(thread.sentAt).toISOString();
+    time.textContent = messageDate.format(thread.sentAt);
+    const avatar=document.createElement('span');avatar.className='thread-icon';avatar.setAttribute('aria-hidden','true');avatar.textContent=(thread.name||'C').trim().split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase();link.append(avatar,name,summary,time);
+    row.append(link);
+    list.append(row);
+  }
+  const previous = el('conversation-previous');
+  const next = el('conversation-next');
+  previous.hidden = !found.offset;
+  previous.href = inboxUrl({ offset:Math.max(0, found.offset - 30) });
+  next.hidden = found.offset + found.threads.length >= found.total;
+  next.href = inboxUrl({ offset:found.offset + found.threads.length });
+  el('conversation-pager').hidden = previous.hidden && next.hidden;
+  if (!selected) return;
+
+  el('conversation-inbox').classList.add('has-thread');
+  const back = el('thread-back');
+  back.href = contact && found.total === 1 ? '/admin/conversations' : inboxUrl();
+  back.hidden = false;
+  const scroll = el('thread-scroll');
+  const messages = el('thread-messages');
+  const older = el('older-messages');
+  const email = await emailSettings;
+  const compose = el('thread-compose');
+  const refresh = el('email-sync');
+  let selectedContact;
+  let nextOffset = 0;
+  async function loadMessages() {
+    const initial = nextOffset === 0;
+    older.disabled = true;
+    status('thread-status', initial ? 'Loading messages…' : 'Loading older messages…');
+    try {
+      const thread = await api('conversations/' + encodeURIComponent(selected) + '?offset=' + nextOffset);
+      selectedContact = thread.contact;
+      el('thread-contact').textContent = thread.contact.name;
+      el('thread-contact-details').textContent = [thread.contact.email, thread.contact.phone].filter(Boolean).join(' · ');
+      el('profile-empty').hidden = true;
+      el('profile-data').hidden = false;
+      el('profile-name').textContent = thread.contact.name || 'Contact';
+      el('profile-avatar').textContent = (thread.contact.name || 'C').trim().split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase();
+      el('profile-email').textContent = thread.contact.email || 'Not recorded';
+      el('profile-phone').textContent = thread.contact.phone || 'Not recorded';
+      if(initial) void loadProfileContext(thread.contact);
+      const scrollOffset = scroll.scrollHeight - scroll.scrollTop;
+      const reply = email && selectedContact.email ? (message) => email.open(selectedContact, selected, message) : null;
+      messages.prepend(...thread.messages.map((message) => renderMessage(message, reply)));
+      compose.hidden = refresh.hidden = !reply;
+      nextOffset = thread.nextOffset;
+      older.hidden = nextOffset === null;
+      status('thread-status', messages.children.length ? '' : 'No messages in this conversation.');
+      scroll.scrollTop = initial ? scroll.scrollHeight : scroll.scrollHeight - scrollOffset;
+    } catch (error) {
+      status('thread-status', error.message, true);
+    } finally {
+      older.disabled = false;
+    }
+  }
+  older.onclick = loadMessages;
+  compose.onclick = () => email.open(selectedContact, selected);
+  refresh.onclick = async () => {
+    refresh.disabled = older.disabled = true;
+    status('email-sync-status', 'Checking linked Gmail threads…');
+    try {
+      const result = await api('email/sync', { conversationId:selected });
+      if (result.linked) {
+        nextOffset = 0;
+        messages.replaceChildren();
+        await loadMessages();
+        status('email-sync-status', 'Gmail replies refreshed.');
+      } else {
+        status('email-sync-status', 'This conversation will link to Gmail after you send an email from the inbox.');
+      }
+    } catch (error) { status('email-sync-status', error.message, true); }
+    finally { refresh.disabled = older.disabled = false; }
+  };
+  await loadMessages();
+}
+
+async function paymentsPage() {
+  refreshBillingNotices();
+  status('subscription-status', 'Loading subscriptions…');
+  const { subscriptions, exportedAt } = await api('subscriptions');
+  el('subscription-rows').replaceChildren();
+  if (exportedAt) {
+    el('subscription-source').textContent = 'GoHighLevel snapshot · ' + messageDate.format(new Date(exportedAt));
+  }
+  const dates = new Intl.DateTimeFormat('en-GB', { dateStyle:'medium', timeZone:'Europe/London' });
+  for (const entry of subscriptions) {
+    const contact = cell(entry.customer || 'Unknown contact');
+    if (entry.email) {
+      const email = document.createElement('small');
+      email.textContent = entry.email;
+      contact.append(email);
+    }
+    const product = cell(entry.product || 'Subscription');
+    if (entry.provider) {
+      const provider = document.createElement('small');
+      provider.textContent = entry.provider === 'stripe' ? 'Stripe' : entry.provider;
+      if (entry.providerId) provider.textContent += ' · ' + entry.providerId;
+      product.append(provider);
+    }
+    const money = new Intl.NumberFormat('en-GB', { style:'currency', currency:entry.currency });
+    const unit = 10 ** money.resolvedOptions().maximumFractionDigits;
+    const amount = money.format(entry.amountMinor / unit);
+    const cycle = entry.intervalCount === 1 ? entry.interval : `${entry.intervalCount} ${entry.interval}s`;
+    const label = entry.status.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+    const row = document.createElement('tr');
+    row.append(contact, product, cell(entry.interval ? `${amount} / ${cycle}` : amount),
+      cell(entry.endsAtPeriod ? label + ' · Ends after this period' : label),
+      cell(entry.periodEnd ? dates.format(new Date(entry.periodEnd)) : '—'));
+    const action=document.createElement('td');
+    if(entry.provider==='stripe'&&/^sub_[A-Za-z0-9]+$/.test(entry.providerId||'')){
+      const edit=document.createElement('button');edit.type='button';edit.className='outline';edit.textContent='Edit subscription';
+      edit.addEventListener('click',()=>openSubscriptionEditor('imported',entry.providerId,paymentsPage));action.append(edit);
+    }else action.textContent='—';
+    row.append(action);
+    if(entry.verifiedAt){const note=document.createElement('small');note.textContent='Stripe verified '+dates.format(new Date(entry.verifiedAt));row.cells[3].append(note);}
+    el('subscription-rows').append(row);
+  }
+  status('subscription-status', subscriptions.length
+    ? ''
+    : 'No current subscriptions are available in the CRM.');
+}
+
+function workspaceUI() {
+ const body=document.body, collapse=el('collapse-sidebar'), theme=el('theme-switch'), dialog=el('quick-nav-dialog');
+ const pref=(key)=>{try{return localStorage.getItem(key)}catch{return null}};
+ const save=(key,value)=>{try{localStorage.setItem(key,value)}catch{}};
+ const setTheme=dark=>{body.classList.toggle('ws-dark',dark);theme.textContent=dark?'Light mode':'Dark mode';theme.setAttribute('aria-pressed',String(dark));save('fenn-theme',dark?'dark':'light')};
+ const setCollapsed=collapsed=>{body.classList.toggle('ws-collapsed',collapsed);collapse.setAttribute('aria-expanded',String(!collapsed));collapse.setAttribute('aria-label',collapsed?'Expand sidebar':'Collapse sidebar');collapse.title=collapse.getAttribute('aria-label');save('fenn-sidebar',collapsed?'collapsed':'expanded')};
+ setTheme(pref('fenn-theme')==='dark');setCollapsed(pref('fenn-sidebar')==='collapsed');
+ collapse.addEventListener('click',()=>setCollapsed(!body.classList.contains('ws-collapsed')));
+ theme.addEventListener('click',()=>setTheme(!body.classList.contains('ws-dark')));
+ el('workspace-page').textContent=({dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline'})[page]||'CRM';
+ const open=()=>{if(!dialog.open)dialog.showModal()}; el('quick-nav-open').addEventListener('click',open);
+ document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}});
+}
+async function integrationHealth() {
+ const chip=(id,value,state)=>{el(id).textContent=value;el(id).dataset.health=state};
+ await Promise.allSettled([
+ api('settings').then(d=>chip('health-google',d.connected?'Connected':'Not connected',d.connected?'good':'warn')).catch(()=>chip('health-google','Unavailable','warn')),
+ api('email/settings').then(d=>chip('health-gmail',d.mailbox?'Connected':'Not connected',d.mailbox?'good':'warn')).catch(()=>chip('health-gmail','Unavailable','warn')),
+ api('notifications').then(d=>{chip('health-email',d.emailEnabled?'Enabled':'Disabled',d.emailEnabled?'good':'warn');chip('health-sms',d.smsEnabled?'Enabled':'Disabled',d.smsEnabled?'good':'warn');const jobs=Array.isArray(d.jobs)?d.jobs:[];el('health-queue').textContent=jobs.length?jobs.map(j=>j.channel+' '+j.state+': '+j.count).join(' · '):'No notification jobs recorded.'}).catch(()=>{chip('health-email','Unavailable','warn');chip('health-sms','Unavailable','warn');el('health-queue').textContent='Notification status unavailable.'})
+ ]);
+}
+async function loadProfileContext(contact) {
+ const tags=el('profile-tags'), history=el('profile-history'), activity=el('profile-activity');
+ try {
+ const d=await api('contacts/'+encodeURIComponent(contact.id));
+ history.textContent=(Number.isFinite(d.conversations)?d.conversations:'Unknown')+' conversations';
+ activity.textContent=(Array.isArray(d.notes)?d.notes.length:0)+' notes · '+(Array.isArray(d.tasks)?d.tasks.length:0)+' tasks';
+ if(d.dnd) activity.textContent+=' · Do not disturb';
+ } catch {history.textContent='Unavailable';activity.textContent='Unavailable'}
+ try {const d=await api('contacts?'+new URLSearchParams({q:contact.email||contact.phone||contact.name||'',offset:0}));const row=d.contacts.find(c=>c.id===contact.id);tags.replaceChildren();if(!row)tags.textContent='Unavailable';else if(!row.tags?.length)tags.textContent='No tags';else for(const t of row.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}}catch{tags.textContent='Unavailable'}
+}
+
+async function dashboardPage() {
+  void integrationHealth();
+  const metric = (id, value) => { el(id).textContent = Number.isFinite(value) ? String(value) : 'Unavailable'; };
+  const item = (list, title, subtitle, href) => {
+    const li = document.createElement('li');
+    const wrap = document.createElement(href ? 'a' : 'div');
+    if (href) wrap.href = href;
+    const name = document.createElement('strong'); name.textContent = title;
+    const sub = document.createElement('small'); sub.textContent = subtitle;
+    wrap.append(name, sub); li.append(wrap); list.append(li);
+  };
+  const fallback = (list, text) => { list.replaceChildren(); const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.append(li); };
+  await Promise.allSettled([
+    api('contacts?' + new URLSearchParams({q:'',offset:0})).then(data => metric('metric-contacts',data.total)).catch(() => metric('metric-contacts',NaN)),
+    api('conversations?' + new URLSearchParams({q:'',contact:'',offset:0})).then(data => {
+      metric('metric-conversations',data.total);
+      const list = el('dashboard-conversations'); list.replaceChildren();
+      for (const t of data.threads.slice(0,5)) item(list,t.name || 'Contact',t.subject || labelForChannel(t.channel),'/admin/conversations?thread=' + encodeURIComponent(t.id));
+      if (!data.threads.length) fallback(list,'No conversations yet.');
+    }).catch(() => { metric('metric-conversations',NaN); fallback(el('dashboard-conversations'),'Could not load conversations.'); }),
+    api('appointments').then(data => {
+      const upcoming = data.filter(a => a.state === 'confirmed' && new Date(a.starts).getTime() >= Date.now()).sort((a,b)=>new Date(a.starts)-new Date(b.starts));
+      metric('metric-bookings',upcoming.length);
+      const list = el('dashboard-bookings'); list.replaceChildren();
+      const fmt = new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/London'});
+      for (const a of upcoming.slice(0,5)) item(list,a.name || 'Appointment',fmt.format(new Date(a.starts)));
+      if (!upcoming.length) fallback(list,'No upcoming confirmed bookings.');
+    }).catch(() => { metric('metric-bookings',NaN); fallback(el('dashboard-bookings'),'Could not load appointments.'); }),
+    api('subscriptions').then(data=>metric('metric-subscriptions',data.subscriptions.length)).catch(()=>metric('metric-subscriptions',NaN))
+  ]);
+}
+
+async function pipelinePage() {
+ const labels={new:'New enquiry',qualified:'Qualified',consultation:'Consultation booked',proposal:'Proposal sent',won:'Won',lost:'Lost'};
+ const board=el('pipeline-board'), summary=el('pipeline-summary'), dialog=el('pipeline-dialog'), form=el('pipeline-create'), select=el('pipeline-contact');
+ const gbp=new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'});
+ const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+ const load=async()=>{try{
+ status('pipeline-status','Loading opportunities…');
+ const [data,report]=await Promise.all([api('growth/opportunities'),api('growth/report')]);
+ summary.replaceChildren();board.replaceChildren();
+ for(const r of report){const c=node('div',undefined,'card metric');c.append(node('span',labels[r.stage]),node('strong',String(r.count)),node('small',r.amount_minor===null?'Value not recorded':gbp.format(r.amount_minor/100)+' recorded'));summary.append(c);}
+ for(const stage of Object.keys(labels)){const section=node('section',undefined,'pipeline-column');section.append(node('h2',labels[stage]));const items=data.filter(o=>o.stage===stage);
+ for(const o of items){const card=node('article',undefined,'card pipeline-card');card.append(node('strong',o.title),node('p',o.contact_name,'muted'),node('p',o.amount_minor===null?'Value not recorded':gbp.format(o.amount_minor/100)));
+ const label=node('label','Move to');const s=node('select');s.setAttribute('aria-label','Stage for '+o.title);for(const key of Object.keys(labels)){const opt=node('option',labels[key]);opt.value=key;s.append(opt)}s.value=o.stage;label.append(s);const reason=node('input');reason.placeholder='Lost reason';reason.setAttribute('aria-label','Lost reason for '+o.title);reason.hidden=s.value!=='lost';reason.value=o.lost_reason||'';s.addEventListener('change',()=>{reason.hidden=s.value!=='lost'});const btn=node('button','Save stage','outline');btn.type='button';btn.addEventListener('click',async()=>{btn.disabled=true;try{await api('growth/move',{id:o.id,expectedVersion:o.version,stage:s.value,lostReason:reason.value});await load()}catch(e){status('pipeline-status',e.message,true);btn.disabled=false}});card.append(label,reason,btn);section.append(card)}
+ if(!items.length)section.append(node('p','No opportunities','muted pipeline-empty'));board.append(section)}
+ status('pipeline-status',data.length?data.length+' opportunities shown':'No opportunities yet.');
+ }catch(e){status('pipeline-status',e.message,true)}};
+ let generation=0;const find=async()=>{let g=++generation;try{const d=await api('contacts?'+new URLSearchParams({q:el('pipeline-search').value,offset:0}));if(g!==generation)return;select.replaceChildren(new Option('Choose contact',''));for(const c of d.contacts)select.add(new Option(c.name+(c.email?' · '+c.email:''),c.id))}catch(e){status('pipeline-create-status',e.message,true)}};
+ let timer;el('pipeline-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(find,200)});
+ let requestId;el('pipeline-new').addEventListener('click',()=>{form.reset();requestId=crypto.randomUUID();status('pipeline-create-status','');dialog.showModal();void find()});
+ form.addEventListener('submit',async e=>{e.preventDefault();const btn=form.querySelector('button[type=submit]');btn.disabled=true;try{const v=el('pipeline-value').value;await api('growth/opportunities',{id:requestId,contactId:select.value,title:el('pipeline-title').value,amountMinor:v===''?null:Math.round(Number(v)*100)});dialog.close();await load()}catch(e){status('pipeline-create-status',e.message,true)}finally{btn.disabled=false}});
+ await load();
+}
+
+workspaceUI();
+el(page).hidden = false;
+el(page + '-link').setAttribute('aria-current','page');
+try {
+  if (page === 'calendar') await calendarPage();
+  else if (page === 'conversations') await conversationsPage();
+  else if (page === 'payments'){await Promise.allSettled([paymentsPage(),stripeBillingPage()]);}
+  else if (page === 'dashboard') await dashboardPage();
+  else if(page==='pipeline'){await pipelinePage();await growthTools();}
+  else await contactsPage();
+} catch (error) {
+  status({
+    calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status',
+  }[page], error.message, true);
+}
+
+async function growthTools(){
+ const labels={new:'New enquiry',qualified:'Qualified',consultation:'Consultation booked',proposal:'Proposal sent',won:'Won',lost:'Lost'};
+ let report;const txt=(tag,value)=>{const n=document.createElement(tag);n.textContent=value;return n};
+ const money=v=>v===null?'Not valued':new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(v/100);
+ try{
+ report=await api('growth/report-summary');
+ const area=el('growth-report');area.replaceChildren();
+ const metrics=document.createElement('div');metrics.className='growth-metrics';
+ for(const [name,value] of [['Contacts',report.contacts],['Open opportunities',report.open],['Won',report.won],['Win rate',report.winRate===null?'—':Math.round(report.winRate*100)+'%']]){
+ const cell=document.createElement('div');cell.append(txt('small',name),txt('strong',String(value)));metrics.append(cell);
+ }
+ area.append(metrics);
+ for(const r of report.stages){const row=document.createElement('div');row.className='growth-report-row';const label=txt('span',labels[r.stage]);const bar=document.createElement('progress');bar.max=Math.max(1,report.total);bar.value=r.count;bar.setAttribute('aria-label',labels[r.stage]+' '+r.count);row.append(label,bar,txt('span',r.count+' · '+money(r.amount_minor)));area.append(row);}
+ }catch(e){status('growth-report-status',e.message,true);}
+ el('growth-export').addEventListener('click',()=>{if(!report)return;const csv=['Stage,Count,Valued,GBP amount',...report.stages.map(r=>[labels[r.stage],r.count,r.valued,r.amount_minor===null?'':(r.amount_minor/100).toFixed(2)].join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='fenn-pipeline-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+ const selected=new Set();let request=0,timer;
+ const search=async()=>{const seq=++request;try{const d=await api('contacts?'+new URLSearchParams({q:el('growth-campaign-search').value,offset:0}));if(seq!==request)return;const results=el('growth-candidate-results');results.replaceChildren();const permissionSelect=el('growth-permission-contact');permissionSelect.replaceChildren(new Option('Choose contact',''));for(const c of d.contacts){permissionSelect.add(new Option(c.name+(c.email?' · '+c.email:''),c.id));const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(c.id);cb.addEventListener('change',()=>{if(cb.checked&&selected.size<1000)selected.add(c.id);else{selected.delete(c.id);cb.checked=false}el('growth-candidate-count').textContent=selected.size+' selected';});label.append(cb,txt('span',c.name+(c.email?' · '+c.email:'')));results.append(label);}if(!d.contacts.length)results.append(txt('p','No contacts found'));}catch(e){status('growth-campaign-status',e.message,true);}};
+ el('growth-campaign-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,250)});
+ const detail=d=>{const target=el('growth-draft-detail');target.replaceChildren(txt('h3',d.title),txt('p',d.eligibleCount+' eligible · '+d.excludedCount+' excluded · Delivery disabled'));for(const [reason,count] of Object.entries(d.excludedReasons))target.append(txt('p',reason.replaceAll('-',' ')+': '+count));};
+ const load=async()=>{const drafts=await api('growth/campaigns');const area=el('growth-drafts');area.replaceChildren();if(!drafts.length)area.append(txt('p','No drafts yet'));for(const draft of drafts){const b=txt('button',draft.title);b.className='outline';b.type='button';b.addEventListener('click',async()=>{try{detail(await api('growth/campaign?'+new URLSearchParams({id:draft.id})));}catch(e){status('growth-campaign-status',e.message,true)}});area.append(b);}};
+ el('growth-campaign-form').addEventListener('submit',async e=>{e.preventDefault();if(!selected.size){status('growth-campaign-status','Select at least one contact.',true);return;}const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{const d=await api('growth/campaigns',{id:crypto.randomUUID(),title:el('growth-campaign-title').value,subject:el('growth-campaign-subject').value,body:el('growth-campaign-body').value,contactIds:[...selected]});detail(d);status('growth-campaign-status','Draft saved. Nothing was sent.');e.target.reset();selected.clear();el('growth-candidate-count').textContent='0 selected';await search();await load();}catch(e){status('growth-campaign-status',e.message,true)}finally{b.disabled=false;}});
+ el('growth-permission-form').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('growth/permission',{contactId:el('growth-permission-contact').value,permitted:el('growth-permission-decision').value==='allow',evidence:el('growth-permission-evidence').value});status('growth-permission-status','Permission recorded. Reopen any draft to refresh eligibility.');e.target.reset();}catch(e){status('growth-permission-status',e.message,true)}finally{b.disabled=false}});
+ try{await Promise.all([search(),load()]);}catch(e){status('growth-campaign-status',e.message,true);}
+}
+
+async function stripeBillingPage(){
+ const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+ let connection={connected:false,mode:'test'},records=[],draftId=crypto.randomUUID(),seq=0,timer;
+ const currency=n=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(n/100);
+ const pretty=s=>String(s||'unknown').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ const labelKind=k=>k==='invoice'?'Invoice':'Subscription';
+ const check=async()=>{try{connection=await api('billing/status');el('billing-connection').textContent=connection.connected?'Connected · '+connection.mode.toUpperCase()+' mode':'Not connected · '+connection.mode.toUpperCase()+' mode';el('billing-connection-help').textContent=connection.connected?(connection.mode==='test'?'Test mode: use synthetic recipients only. No real payments.':'Live mode: actions affect your Stripe account. Review recipient and amount before confirming.')+(connection.webhookConfigured?' Webhook secret configured.':' Automatic webhook reconciliation not configured; use Refresh.'):'Local drafts are available. A server-side Stripe key is required before creating Stripe invoices or checkout links.';render()}catch(e){status('billing-list-status',e.message,true)}};
+ const load=async()=>{try{records=await api('billing/records');render();}catch(e){status('billing-list-status',e.message,true)}};
+ const search=async()=>{const mine=++seq;try{const d=await api('contacts?'+new URLSearchParams({q:el('billing-search').value,offset:0}));if(mine!==seq)return;const target=el('billing-contact'),previous=target.value;target.replaceChildren(new Option('Choose contact',''));for(const c of d.contacts)if(c.email)target.add(new Option(c.name+' · '+c.email,c.id));if([...target.options].some(o=>o.value===previous))target.value=previous}catch(e){status('billing-form-status',e.message,true)}};
+ const change=()=>{const isInvoice=el('billing-kind').value==='invoice';el('billing-due-label').hidden=!isInvoice;el('billing-due').disabled=!isInvoice;el('billing-period-label').hidden=isInvoice;el('billing-period').disabled=isInvoice;};
+ function render(){
+  const metrics=el('billing-metrics');metrics.replaceChildren();
+  for(const [name,value] of [['Local drafts',records.filter(r=>r.status==='local_draft').length],['Open invoices',records.filter(r=>r.kind==='invoice'&&r.status==='open').length],['Active subscriptions',records.filter(r=>r.kind==='subscription'&&r.status==='active').length]]){
+   const box=make('div',undefined,'billing-stat');box.append(make('span',name,'muted'),make('strong',String(value)));metrics.append(box);
+  }
+  const area=el('billing-records');area.replaceChildren();const filter=el('billing-filter').value;
+  for(const r of records.filter(r=>filter==='all'||r.kind===filter)){
+   const box=make('article',undefined,'billing-record');const top=make('div',undefined,'billing-record-top'),title=make('div');title.append(make('strong',r.description),make('span',r.contact_name+' · '+labelKind(r.kind)+' · '+r.mode.toUpperCase(),'muted'));top.append(title,make('strong',currency(r.amount_minor)+(r.kind==='subscription'?' / '+r.period:''),'billing-record-amount'));box.append(top);
+   const badge=make('span',pretty(r.status),'billing-state');box.append(badge);const actions=make('div',undefined,'billing-actions');
+   const enabled=connection.connected&&connection.mode===r.mode;
+   const add=(label,operation,description)=>{const b=make('button',label,'outline');b.type='button';b.disabled=!enabled;b.addEventListener('click',async()=>{if(operation!=='refresh'&&!window.confirm(description+'\n\n'+r.contact_name+' ('+r.contact_email+') · '+currency(r.amount_minor)+' · '+r.mode.toUpperCase()+' mode. Continue?'))return;b.disabled=true;try{await api('billing/action',{id:r.id,operation,confirmation:operation});status('billing-list-status','Billing record updated.');await load()}catch(e){status('billing-list-status',e.message,true)}finally{b.disabled=!enabled}});actions.append(b)};
+   if(!r.provider_id||r.status==='preparing_invoice')add(r.kind==='invoice'?'Create Stripe draft':'Create checkout link','prepare',r.kind==='invoice'?'Create a draft invoice in Stripe. Nothing is sent.':'Create a hosted subscription checkout link. It will not be sent automatically.');
+   if(r.kind==='invoice'&&r.status==='stripe_draft')add('Finalise invoice','finalize','Finalise this invoice in Stripe so it can be paid. This does not send it.');
+   if(r.kind==='invoice'&&r.status==='open'&&!r.sent_at)add('Send invoice','send','Send the Stripe invoice to this customer by email.');
+   if(r.provider_id)add('Refresh status','refresh','');
+   if(r.kind==='subscription'&&r.subscription_id){
+     const edit=make('button','Edit subscription','outline');edit.type='button';
+     edit.addEventListener('click',()=>openSubscriptionEditor('managed',r.id,load));actions.append(edit);
+   }
+   if(r.hosted_url){const link=make('a',r.kind==='invoice'?'Open hosted invoice':'Open checkout link','outline');try{const u=new URL(r.hosted_url);if(u.protocol==='https:'&&['invoice.stripe.com','pay.stripe.com','checkout.stripe.com'].includes(u.hostname)){link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';actions.append(link);const copy=make('button','Copy link','outline');copy.type='button';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(u.href);status('billing-list-status','Link copied. Nothing was sent.')}catch{status('billing-list-status','Could not copy link. Open the hosted page instead.',true)}});actions.append(copy)}}catch{}}
+   if(r.sent_at)box.append(make('small','Invoice sent: '+new Date(r.sent_at).toLocaleString('en-GB'),'muted'));
+   box.append(actions);area.append(box);
+  }
+  if(!area.children.length)area.append(make('p','No billing records yet. Save a draft to get started.','muted billing-empty'));
+ }
+ el('billing-kind').addEventListener('change',change);el('billing-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,250)});el('billing-filter').addEventListener('change',render);el('billing-check').addEventListener('click',check);
+ el('billing-draft').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('billing/draft',{id:draftId,kind:el('billing-kind').value,contactId:el('billing-contact').value,description:el('billing-description').value,amountMinor:Math.round(Number(el('billing-amount').value)*100),daysDue:Number(el('billing-due').value),period:el('billing-period').value});draftId=crypto.randomUUID();e.target.reset();change();status('billing-form-status','Draft saved. No payment or email was sent.');await load();await search()}catch(e){status('billing-form-status',e.message,true)}finally{b.disabled=false}});
+ change();await Promise.all([check(),load(),search()]);
+}
+
+// Existing subscription editor: shared for CRM-created and imported subscriptions.
+async function openSubscriptionEditor(source, id, onUpdated) {
+  const existing=document.getElementById('subscription-editor-dialog');
+  if(existing)existing.remove();
+  const makeEl=(tag,text,cls)=>{
+    const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;
+  };
+  const modal=makeEl('dialog',undefined,'subscription-editor-dialog');
+  modal.id='subscription-editor-dialog';
+  modal.setAttribute('aria-labelledby','subscription-editor-title');
+  const content=makeEl('div',undefined,'subscription-editor-content');
+  const header=makeEl('div',undefined,'subscription-editor-header');
+  const heading=makeEl('h2','Edit subscription');heading.id='subscription-editor-title';
+  const close=makeEl('button','Close','outline');close.type='button';
+  close.addEventListener('click',()=>modal.close());
+  header.append(heading,close);
+  const body=makeEl('div',undefined,'subscription-editor-body');
+  const notice=makeEl('p','Loading subscription…','subscription-editor-notice');notice.setAttribute('role','status');
+  body.append(notice);
+  content.append(header,body);modal.append(content);document.body.append(modal);
+  modal.addEventListener('close',()=>modal.remove(),{once:true});
+  modal.showModal();
+  const money=(minor,currency='gbp')=>{
+    try {const f=new Intl.NumberFormat('en-GB',{style:'currency',currency:currency.toUpperCase()});return f.format(minor/10**f.resolvedOptions().maximumFractionDigits);}
+    catch{return '—';}
+  };
+  const cadence=(interval,count)=>count===1?interval:count+' '+interval+'s';
+  const renewal=(date)=>date?new Date(date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'Not available';
+  const pretty=(value)=>String(value||'Unknown').replaceAll('_',' ').replace(/^./,x=>x.toUpperCase());
+  const showError=(error)=>{notice.textContent=error.message||'Unable to complete this action.';notice.classList.add('error');};
+  const request=(operation,fields={})=>api('billing/subscription-editor',{operation,source,id,...fields});
+  function stripeLink(view) {
+    if(!view.dashboardUrl)return null;
+    try {
+      const url=new URL(view.dashboardUrl);
+      if(url.protocol!=='https:'||url.hostname!=='dashboard.stripe.com'||!/^\/acct_[A-Za-z0-9]+\/(test\/)?subscriptions\/sub_[A-Za-z0-9]+$/.test(url.pathname))return null;
+      const link=makeEl('a','Open in Stripe','outline subscription-editor-link');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';return link;
+    }catch{return null;}
+  }
+  function summary(view) {
+    const section=makeEl('section',undefined,'subscription-editor-summary');
+    const top=makeEl('div',undefined,'subscription-editor-top');
+    const title=makeEl('strong',view.description||'Subscription');const tag=makeEl('span',view.mode.toUpperCase()+' · '+pretty(view.status),'billing-state');
+    top.append(title,tag);section.append(top);
+    const grid=makeEl('dl',undefined,'subscription-editor-grid');
+    for(const [label,value] of [
+      ['Recurring subtotal',money(view.amountMinor,view.currency)+' / '+cadence(view.interval,view.intervalCount)],
+      ['Period ends',renewal(view.periodEnd)],['Renewal',view.endsAtPeriod?'Ends at period end':'Renews automatically'],
+      ['Data source',view.verified?'Verified in Stripe':'Imported / saved record']
+    ]){
+      const pair=makeEl('div');pair.append(makeEl('dt',label),makeEl('dd',value));grid.append(pair);
+    }
+    section.append(grid);return section;
+  }
+  function field(form,label,control,hint){
+    const wrapper=makeEl('label',undefined,'subscription-editor-field');wrapper.append(makeEl('span',label),control);
+    if(hint)wrapper.append(makeEl('small',hint,'muted'));form.append(wrapper);return control;
+  }
+  let view;
+  async function load(){
+    notice.classList.remove('error');notice.textContent='Loading subscription…';body.replaceChildren(notice);
+    try{view=await request('inspect');if(!modal.open)return;render(view);}catch(error){showError(error);}
+  }
+  function render(current){
+    notice.textContent='';notice.classList.remove('error');body.replaceChildren(summary(current),notice);
+    const fallback=stripeLink(current);
+    if(!current.editable){
+      notice.textContent=current.reason||'This subscription must be managed in Stripe.';
+      const actions=makeEl('div',undefined,'subscription-editor-actions');if(fallback)actions.append(fallback);
+      const refresh=makeEl('button','Refresh details','outline');refresh.type='button';refresh.addEventListener('click',load);actions.append(refresh);body.append(actions);return;
+    }
+    const form=makeEl('form',undefined,'subscription-editor-form');
+    const description=makeEl('input');description.type='text';description.required=true;description.maxLength=200;description.value=current.description;
+    const price=makeEl('input');price.type='number';price.min='0.50';price.max='999999.99';price.step='0.01';price.required=true;price.value=(current.unitAmount/100).toFixed(2);
+    const quantity=makeEl('input');quantity.type='number';quantity.min='1';quantity.max='999';quantity.step='1';quantity.required=true;quantity.value=String(current.quantity);
+    const frequency=makeEl('input');frequency.readOnly=true;frequency.value=cadence(current.interval,current.intervalCount);
+    const renew=makeEl('select');for(const [label,value] of [['Renew automatically','false'],['Cancel at period end','true']]){const o=makeEl('option',label);o.value=value;renew.append(o);}renew.value=String(current.endsAtPeriod);
+    field(form,'Description',description,'Updates this subscription only, not the shared Stripe product.');
+    field(form,'Unit price (£)',price);field(form,'Quantity',quantity);field(form,'Billing frequency',frequency,'To change frequency, use Stripe’s review flow. It may charge immediately.');
+    field(form,'Renewal setting',renew);
+    const actions=makeEl('div',undefined,'subscription-editor-actions');
+    const review=makeEl('button','Review changes','primary');review.type='submit';actions.append(review);if(fallback)actions.append(fallback);form.append(actions);
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();notice.textContent='Reviewing changes with Stripe…';notice.classList.remove('error');review.disabled=true;
+      try{
+        const plan=await request('preview',{description:description.value,unitAmount:Math.round(Number(price.value)*100),quantity:Number(quantity.value),interval:current.interval,intervalCount:current.intervalCount,endsAtPeriod:renew.value==='true'});
+        if(modal.open)renderReview(plan,current);
+      }catch(error){showError(error);}finally{review.disabled=false;}
+    });
+    body.append(form);
+  }
+  function renderReview(plan,current){
+    notice.textContent='';notice.classList.remove('error');
+    const review=makeEl('section',undefined,'subscription-editor-review');
+    review.append(makeEl('h3','Review billing change'),makeEl('p',plan.effect,'muted'));
+    const compare=makeEl('dl',undefined,'subscription-editor-grid');
+    const data=[
+      ['Current subtotal',money(plan.before.amountMinor)+' / '+cadence(plan.before.interval,plan.before.intervalCount)],
+      ['New subtotal',money(plan.after.amountMinor)+' / '+cadence(plan.after.interval,plan.after.intervalCount)],
+      ['Current description',plan.before.description],['New description',plan.after.description],
+      ['Quantity',String(plan.before.quantity)+' → '+String(plan.after.quantity)],
+      ['Renewal',plan.after.endsAtPeriod?'Cancel at '+renewal(plan.after.periodEnd):'Keep renewal on '+renewal(plan.after.periodEnd)]
+    ];
+    for(const [label,value] of data){const pair=makeEl('div');pair.append(makeEl('dt',label),makeEl('dd',value));compare.append(pair);}
+    review.append(compare);
+    const check=makeEl('input');check.type='checkbox';const confirm=makeEl('label',undefined,'subscription-editor-confirm');confirm.append(check,makeEl('span',plan.mode==='live'?'I confirm these changes to the real Stripe subscription.':'I confirm these changes to the sandbox subscription.'));
+    review.append(confirm);
+    const actions=makeEl('div',undefined,'subscription-editor-actions');const apply=makeEl('button',plan.mode==='live'?'Apply live update':'Apply test update','primary');apply.disabled=true;apply.type='button';
+    const back=makeEl('button','Back to edit','outline');back.type='button';back.addEventListener('click',()=>render(current));actions.append(apply,back);review.append(actions);
+    check.addEventListener('change',()=>apply.disabled=!check.checked);
+    apply.addEventListener('click',async()=>{
+      if(!check.checked)return;apply.disabled=true;back.disabled=true;check.disabled=true;close.disabled=true;notice.textContent='Applying and verifying with Stripe…';
+      try{
+        const result=await request('apply',{token:plan.token,confirmation:'apply'});
+        if(!result.ok)throw new Error('Stripe has not confirmed the change.');
+        render(result.subscription);notice.textContent='Subscription updated and verified in Stripe.';
+        if(onUpdated)await onUpdated();
+      }catch(error){showError(error);back.disabled=false;check.disabled=false;}finally{close.disabled=false;}
+    });
+    body.replaceChildren(summary(current),review,notice);
+  }
+  await load();
+}
+
+async function refreshBillingNotices(){
+ const statusNode=el('billing-notice-status'),grid=el('billing-notice-templates');
+ if(!statusNode||!grid)return;
+ const refresh=el('billing-notice-refresh'); if(refresh)refresh.onclick=refreshBillingNotices;
+ const node=(tag,txt,cls)=>{const n=document.createElement(tag);n.textContent=txt;if(cls)n.className=cls;return n};
+ try{
+  const s=await api('billing/notifications');
+  statusNode.textContent=s.active?'Live customer delivery enabled':'Live delivery paused · Stripe test events are verified without sending';
+  const checks=el('billing-notice-connections');checks.replaceChildren();
+  for(const [label,ok] of [['Stripe sandbox',s.testConnected],['Live Stripe access',s.liveConfigured],['Live webhook',s.webhookConfigured],['Customer portal',s.portalConfigured],['Gmail connection',s.mailConnected],['Approved sender',s.mailboxMatches]])checks.append(node('span',label+' · '+(ok?'Ready':'Pending'),ok?'notice-ready':'notice-pending'));
+  el('billing-notice-counts').textContent=(s.counts.length?s.counts.map(c=>c.mode+' '+c.state+': '+c.count).join(' · '):'No billing email events yet')+(s.scanError?' · '+s.scanError:'');
+  grid.replaceChildren();for(const t of s.templates){
+   const button=node('button','','billing-notice-template');button.type='button';
+   button.append(node('strong',t.label),node('small',t.trigger,'muted'),node('span','Preview email','billing-notice-open'));
+   button.onclick=()=>{for(const b of grid.children)b.setAttribute('aria-pressed','false');button.setAttribute('aria-pressed','true');el('billing-notice-subject').textContent=t.subject;el('billing-notice-body').textContent=t.body;el('billing-notice-preview').hidden=false};
+   button.setAttribute('aria-pressed','false');grid.append(button);
+  }
+ }catch(e){statusNode.textContent='Could not load billing notifications: '+e.message;}
+}
