@@ -1,3 +1,5 @@
+import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
+import {triggerDefinitions} from './marketing-automation.mjs';
 import { buildReport, reportRange } from './reporting.mjs';
 import {migrateBilling,billingService,stripeConfig,verifyStripeEvent} from './stripe-billing.mjs';
 import {migrateBillingNotifications,billingNotificationService,billingNoticeConfig} from './billing-notifications.mjs';
@@ -174,6 +176,7 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db),variables});
       if(path==='/admin/api/marketing/template-history'){try{return json(response,templateHistory(db,url.searchParams.get('id')))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
+      if(path==='/admin/api/automation/definitions')return json(response,definitions(db,triggerDefinitions));
       if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
       if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
       if(path==='/admin/api/billing/records')return json(response,billing.list());
@@ -268,13 +271,15 @@ const server = createServer(async (request, response) => {
       }
     }
     if (method === 'POST') {
-      if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows'].includes(path)){
+      if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows','/admin/api/automation/definitions','/admin/api/automation/action'].includes(path)){
         if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change marketing and automation settings.');
         const payload=await input(request,64000);
         try{
           if(path.endsWith('/templates'))return json(response,saveTemplate(db,payload),201);
           if(path.endsWith('/duplicate'))return json(response,duplicateTemplate(db,payload.id),201);
           if(path.endsWith('/workflows'))return json(response,saveWorkflow(db,payload));
+          if(path.endsWith('/definitions'))return json(response,saveDefinition(db,payload,triggerDefinitions));
+          if(path.endsWith('/automation/action'))return json(response,definitionAction(db,payload,{render:id=>renderTemplate(templateVersion(db,id),sampleContext)}));
           return json(response,await controlledTestSend(db,payload,{mail:email,gmail,enabled:!demo&&process.env.CRM_MARKETING_TEST_EMAIL==='1',recipient:process.env.CRM_MARKETING_TEST_RECIPIENT||''}));
         }catch(e){throw new BookingError(400,e.message)}
       }

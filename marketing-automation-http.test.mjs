@@ -18,7 +18,7 @@ test('Marketing, automation and billing draft APIs preserve auth, CSRF and disab
  let ready=false;for(let n=0;n<40;n++){try{ready=(await fetch(origin+'/health')).ok;if(ready)break}catch{}await delay(100)}assert(ready);
  const get=(path,headers={Authorization:auth})=>fetch(origin+path,{headers});
  const post=(path,body,headers={Authorization:auth,Origin:origin})=>fetch(origin+'/admin/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
- for(const path of ['/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
+ for(const path of ['/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history','/admin/api/automation/definitions']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
  const html=await (await get('/admin/marketing')).text();assert.match(html,/id="marketing-link"/);assert.match(html,/id="automation-link"/);assert.match(html,/id="marketing-templates"/);assert.match(html,/id="billing-template"/);
  const data={name:'QA invoice',kind:'transactional',subject:'Invoice {{reference}}',body:'Pay {{payment_link}}'};
  assert.equal((await post('marketing/templates',data,{})).status,401);
@@ -32,6 +32,18 @@ test('Marketing, automation and billing draft APIs preserve auth, CSRF and disab
  const campaignTemplate=await (await post('marketing/templates',{...data,name:'Marketing',kind:'marketing'})).json();
  assert.equal((await post('billing/draft',{...draft,id:'qa-unsafe',templateId:campaignTemplate.id})).status,400);
  const records=await (await get('/admin/api/billing/records')).json();assert.equal(records.length,1);assert.equal(records[0].status,'local_draft');
+ const automations=await (await get('/admin/api/automation/definitions')).json();assert.equal(automations.definitions.length,10);
+ const config={name:'QA automation',trigger:'invoice_request',conditionKind:'any',action:'send_email',templateId:template.id,minAmount:0,delaySeconds:60};
+ assert.equal((await post('automation/definitions',config,{})).status,401);
+ assert.equal((await post('automation/definitions',config,{Authorization:auth})).status,403);
+ assert.equal((await post('automation/definitions',config,{Authorization:auth,Origin:'https://other.invalid'})).status,403);
+ const automation=await (await post('automation/definitions',config)).json();assert.equal(automation.status,'draft');
+ const action={id:automation.id,expectedRevision:automation.revision,operation:'test'};
+ assert.equal((await post('automation/action',action,{})).status,401);
+ assert.equal((await post('automation/action',action,{Authorization:auth})).status,403);
+ const simulation=await (await post('automation/action',action)).json();assert.equal(simulation.simulated,true);assert.match(simulation.preview.body,/Secure payment link/);
+ assert.equal((await post('automation/action',{...action,operation:'activate'})).status,400);
+ assert.match(html,/id="automation-new"/);assert.match(html,/id="automation-search"/);assert.match(html,/id="automation-select"/);assert.doesNotMatch(html,/class="workflow-list"/);
  const testResult=await post('marketing/test',{templateId:template.id,requestId:'synthetic',confirmation:'SEND TEST'});assert.equal(testResult.status,400);
  assert.equal((await (await get('/admin/api/billing/notifications')).json()).active,false);
 });

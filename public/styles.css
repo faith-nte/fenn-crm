@@ -361,3 +361,22 @@ button.billing-notice-template{display:flex;flex-direction:column;text-align:lef
 /* Marketing has its own workspace; Pipeline reporting occupies the entire row. */
 #pipeline .growth-tools{grid-template-columns:minmax(0,1fr)}
 .fenn-report-table:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* Compact native automation workspace (SCRUM-41). */
+.automation-panel{padding:clamp(14px,2.5vw,24px);margin-bottom:16px}
+.automation-panel .section-heading{margin-bottom:12px;align-items:center}
+.automation-panel h2{margin:0}
+.automation-filters,.automation-form-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.65fr);gap:12px}
+.automation-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.automation-filters label,.automation-form-grid label{min-width:0}
+.automation-table{min-width:560px}
+.automation-table th,.automation-table td{padding:10px 12px;vertical-align:middle}
+.automation-row-name{min-height:38px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.automation-selected{background:#f7f4f1}
+.automation-pill{display:inline-block;border-radius:99px;padding:4px 10px;font-size:.82rem;font-weight:600;color:#4f4550;background:#f2edf0}
+.automation-active{background:#e6f3e9;color:#225b38}.automation-paused{background:#fff0d9;color:#774909}.automation-archived{background:#eeeeef;color:#56535a}
+.automation-panel details summary{cursor:pointer;font-weight:650}
+.automation-panel details[open] summary{margin-bottom:12px}
+.automation-panel fieldset{padding:12px;margin:0 0 12px}
+#automation-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:700px){.automation-filters,.automation-form-grid{grid-template-columns:minmax(0,1fr)}.automation-panel .actions button{flex:1 1 130px}.automation-table th,.automation-table td{padding:8px}}

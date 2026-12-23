@@ -43,3 +43,31 @@ test('decline notice validates the injected customer portal against the linked c
 test('verified cancellation produces a single notice; renewal is cancelled',async()=>{const f=fixture();enable(f,'subscription_cancelled');f.sub.status='canceled';f.event('customer.subscription.deleted','sub_Example');f.event('customer.subscription.deleted','sub_Example');await f.service.tick();assert.deepEqual(f.states(),[['subscription_cancelled','simulated']])});
 test('workflow conditions, disabled queued jobs and pinned override versions are enforced',async()=>{const f=fixture('live');f.sub.cancel_at_period_end=true;const t=saveTemplate(f.db,{name:'Custom invoice',kind:'transactional',subject:'Custom invoice',body:'Pay {{payment_link}}: {{amount}}'});setBillingOverride(f.db,'r',t.id);f.event('invoice.finalized');saveTemplate(f.db,{...t,expectedVersion:1,body:'Edited template'});await f.service.tick();assert.equal(f.sent[0].body,'Pay https://invoice.stripe.com/i/example: £150.00');assert.deepEqual(automationHistory(f.db).map(x=>x.state),['sent','sending','pending']);const g=fixture('live');g.sub.cancel_at_period_end=true;enable(g,'invoice_request',{minAmount:999999});g.event('invoice.finalized');await g.service.tick();assert.equal(g.sent.length,0);const h=fixture('live');h.sub.cancel_at_period_end=true;h.event('invoice.finalized');enable(h,'invoice_request',{enabled:false});await h.service.tick();assert.equal(h.sent.length,0)});
 test('rotated signature rejects former secret and accepts new signature',async()=>{const f=fixture('live',{live:{webhookSecret:'whsec_rotated_synthetic'}});f.sub.cancel_at_period_end=true;const e={id:'evt_Rotation',type:'invoice.finalized',created:N,livemode:true,data:{object:{id:'in_Example'}}};const body=Buffer.from(JSON.stringify(e)),sign=secret=>'t='+N+',v1='+createHmac('sha256',secret).update(N+'.').update(body).digest('hex');await assert.rejects(f.service.liveWebhook(body,sign('whsec_example')));await f.service.liveWebhook(body,sign('whsec_rotated_synthetic'));await f.service.tick();assert.equal(f.sent.length,1)});
+
+test('database automation delays native jobs, preserves dedupe and cancels old activation after pause',async()=>{
+ const {definitions,saveDefinition,definitionAction}=await import('./automation-definitions.mjs');
+ const {triggerDefinitions}=await import('./marketing-automation.mjs');
+ const f=fixture();f.sub.cancel_at_period_end=true;
+ const legacy=definitions(f.db,triggerDefinitions).definitions.find(d=>d.trigger==='invoice_request');
+ const act=(d,operation)=>definitionAction(f.db,{id:d.id,expectedRevision:d.revision,operation},{at:now-5000});
+ act(legacy,'pause');
+ const config={name:'Delayed invoice',description:'',trigger:'invoice_request',action:'send_email',templateId:'builtin-invoice_request',conditionKind:'any',minAmount:0,delaySeconds:120};
+ let d=act(saveDefinition(f.db,config,triggerDefinitions),'activate');
+ f.event('invoice.finalized');f.event('invoice.finalized');
+ assert.equal(f.db.prepare('SELECT count(*) n FROM billing_notice_jobs').get().n,1);
+ assert.equal(f.db.prepare('SELECT next_at FROM billing_notice_jobs').get().next_at,now+120000);
+ await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','pending']]);
+ d=act(d,'pause');d=act(d,'activate');f.advance(120001);await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','skipped']]);assert.equal(f.sent.length,0);
+});
+test('delayed native event runs once after due time in sandbox and preactivation events are ignored',async()=>{
+ const {definitions,saveDefinition,definitionAction}=await import('./automation-definitions.mjs');
+ const {triggerDefinitions}=await import('./marketing-automation.mjs');
+ const f=fixture();f.sub.cancel_at_period_end=true;
+ const legacy=definitions(f.db,triggerDefinitions).definitions.find(d=>d.trigger==='invoice_request');
+ definitionAction(f.db,{id:legacy.id,expectedRevision:legacy.revision,operation:'pause'});
+ const d=saveDefinition(f.db,{name:'Delay',trigger:'invoice_request',action:'send_email',templateId:'builtin-invoice_request',conditionKind:'any',minAmount:0,delaySeconds:60},triggerDefinitions);
+ definitionAction(f.db,{id:d.id,expectedRevision:d.revision,operation:'activate'},{at:now-1000});
+ f.service.captureStripeEvent({type:'invoice.finalized',livemode:false,created:N-2,data:{object:{id:'in_Example'}}},'acct_Example');
+ assert.equal(f.states().length,0);f.event('invoice.finalized');await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','pending']]);
+ f.advance(60001);await f.service.tick();f.event('invoice.finalized');await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','simulated']]);assert.equal(f.sent.length,0);
+});

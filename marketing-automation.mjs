@@ -1,3 +1,4 @@
+import {migrateDefinitions,activeDefinition,legacySave} from './automation-definitions.mjs';
 import {randomUUID} from 'node:crypto';
 const DAY=86400;
 const fmtDate=v=>Number.isFinite(v)&&v>0?new Intl.DateTimeFormat('en-GB',{dateStyle:'long',timeZone:'Europe/London'}).format(v*1000):'Not applicable';
@@ -47,6 +48,7 @@ export function migrateMarketingAutomation(db){
   db.prepare('INSERT OR IGNORE INTO marketing_template_versions VALUES(?,1,?,?,?)').run(id,t.subject,t.body,at);
   db.prepare("INSERT OR IGNORE INTO native_workflows(trigger,enabled,template_id,updated_at) VALUES(?,?,?,?)").run(t.id,Number(t.enabled),id,at);
  }
+ migrateDefinitions(db,triggerDefinitions);
 }
 export function templateVersion(db,id,version){
  const t=db.prepare('SELECT t.id,t.name,t.kind,v.version,v.subject,v.body,v.created_at FROM marketing_templates t JOIN marketing_template_versions v ON v.template_id=t.id AND v.version=COALESCE(?,t.current_version) WHERE t.id=?').get(version??null,id);
@@ -71,7 +73,7 @@ export function workflows(db){return db.prepare('SELECT w.*,t.name AS template_n
 export function saveWorkflow(db,input){
  if(!triggers.has(input.trigger)||typeof input.enabled!=='boolean'||input.action!=='send_email'||!['any','invoice','subscription'].includes(input.conditionKind)||!Number.isInteger(input.minAmount)||input.minAmount<0||input.minAmount>99999999)throw Error('Invalid workflow');
  if(templateVersion(db,input.templateId).kind!=='transactional')throw Error('Billing workflows require a transactional template');
- db.prepare('UPDATE native_workflows SET enabled=?,template_id=?,condition_kind=?,min_amount=?,action=?,updated_at=? WHERE trigger=?').run(Number(input.enabled),input.templateId,input.conditionKind,input.minAmount,input.action,Date.now(),input.trigger);
+ legacySave(db,input,Date.now());
  return workflows(db).find(w=>w.trigger===input.trigger);
 }
 export function setBillingOverride(db,recordId,id){
@@ -82,10 +84,10 @@ export function setBillingOverride(db,recordId,id){
  db.prepare('INSERT OR IGNORE INTO billing_template_overrides VALUES(?,?,?)').run(recordId,t.id,t.version);
 }
 export function chooseTemplate(db,type,recordId){
- const w=db.prepare('SELECT * FROM native_workflows WHERE trigger=?').get(type);if(!w?.enabled)return null;
+ const w=activeDefinition(db,type);if(!w)return null;
  const override=recordId&&['invoice_request','subscription_checkout'].includes(type)?db.prepare('SELECT * FROM billing_template_overrides WHERE record_id=?').get(recordId):null;
  const t=override?templateVersion(db,override.template_id,override.version):templateVersion(db,w.template_id);
- return {template:t,conditionKind:w.condition_kind,minAmount:w.min_amount};
+ return {template:t,conditionKind:w.condition_kind,minAmount:w.min_amount,automationId:w.id,activation:w.activation,activatedAt:w.activated_at,delaySeconds:w.delay_seconds};
 }
 export function audit(db,j,state,reason,at=Date.now()){db.prepare('INSERT INTO native_automation_audit(job_key,trigger,state,reason,created_at) VALUES(?,?,?,?,?)').run(j.key,j.type,state,reason??null,at)}
 export function automationHistory(db){return db.prepare('SELECT trigger,state,reason,created_at FROM native_automation_audit ORDER BY id DESC LIMIT 300').all()}
