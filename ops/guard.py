@@ -17,7 +17,7 @@ ROOT = Path('/srv/fenn')
 CONFIG = Path('/opt/fenn-release/site.json')
 GATES = ('CRM_SMTP_ENABLED', 'CRM_SMTP_MANUAL', 'CRM_SMTP_TEST', 'CRM_AUTOMATION_EMAIL',
          'CRM_NOTIFICATION_EMAIL', 'CRM_NOTIFICATION_SMS', 'CRM_BILLING_EMAIL',
-         'CRM_CAMPAIGN_EMAIL', 'CRM_MARKETING_TEST_EMAIL')
+         'CRM_CAMPAIGN_EMAIL', 'CRM_MARKETING_TEST_EMAIL', 'CRM_WEBCARE_EMAIL')
 QUEUES = ('crm_automation_jobs', 'billing_notice_jobs', 'notification_jobs',
           'smtp_delivery', 'gmail_delivery')
 CORE = ('contacts', 'conversations', 'conversation_messages', 'marketing_templates',
@@ -32,7 +32,10 @@ def require(condition, reason):
 def inspect_database(db):
     require(db.execute('PRAGMA integrity_check').fetchone() == ('ok',), 'integrity')
     require(not db.execute('PRAGMA foreign_key_check').fetchone(), 'references')
-    for table in QUEUES:
+    queues = QUEUES
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='webcare_cycles'").fetchone():
+        queues += ('webcare_cycles',)
+    for table in queues:
         require(not db.execute(f"SELECT 1 FROM {table} WHERE state IN ('sending','reserved','processing') LIMIT 1").fetchone(), 'in-flight mail')
     require(not db.execute("SELECT 1 FROM native_outbox WHERE status='processing' LIMIT 1").fetchone(), 'active event')
     return {table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in CORE}

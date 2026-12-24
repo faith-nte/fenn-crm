@@ -21,7 +21,7 @@ def render(template, old, current, env, data, *, manual_smtp=False):
     result = result.replace('os.execve(', 'env.update(CRM_DATA_DIR=' + repr(str(data)) +
                             f', CRM_SMTP_ENABLED="{flag_value}", CRM_SMTP_MANUAL="{flag_value}", CRM_SMTP_TEST="0", '
                             'CRM_BILLING_EMAIL="0", CRM_AUTOMATION_EMAIL="0", CRM_NOTIFICATION_EMAIL="0", '
-                            'CRM_NOTIFICATION_SMS="0", CRM_CAMPAIGN_EMAIL="0", CRM_MARKETING_TEST_EMAIL="0")\n    os.execve(')
+                            'CRM_NOTIFICATION_SMS="0", CRM_CAMPAIGN_EMAIL="0", CRM_MARKETING_TEST_EMAIL="0", CRM_WEBCARE_EMAIL="0")\n    os.execve(')
     ast.parse(result)
     return result
 
