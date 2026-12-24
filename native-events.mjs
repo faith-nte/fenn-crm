@@ -18,7 +18,7 @@ const sources = {
   invoice: 'billing', payment: 'billing', subscription: 'billing'
 };
 const types = new Set([
-  'marketing.step','workflow.continue','email.received','customer.replied','contact.dnd_changed','contact.tags_changed','contact.created','contact.updated','appointment.confirmed','appointment.released',
+  'marketing.step','workflow.continue','email.received','customer.replied','contact.dnd_changed','contact.tags_changed','contact.tag_added','contact.tag_removed','contact.created','contact.updated','appointment.confirmed','appointment.released',
   'appointment.rescheduled','opportunity.created','opportunity.stage_changed',
   'invoice.created','invoice.opened','invoice.closed','payment.succeeded',
   'subscription.created','subscription.activated','subscription.cancelled',
@@ -39,6 +39,8 @@ export function validateEvent(e) {
   if (e.sourceModule === 'pipeline') {
     if (!exact(e.data,['stage','version']) || !Number.isSafeInteger(e.data.version) || e.data.version < 1
       || !['new','qualified','consultation','proposal','won','lost'].includes(e.data.stage)) invalid();
+  } else if (['contact.tag_added','contact.tag_removed'].includes(e.eventType)) {
+    if(!exact(e.data,['tagId'])||!identifier(e.data.tagId))invalid();
   } else if (!exact(e.data,[])) invalid();
   return e;
 }
@@ -54,6 +56,6 @@ export function authenticatedEvent(raw, signature, sentAt, {key,scope}, now=Date
   let event;
   try { event = JSON.parse(raw.toString('utf8')); } catch { invalid(); }
   validateEvent(event);
-  if (['contact.dnd_changed','contact.tags_changed','workflow.continue'].includes(event.eventType) || event.sourceModule !== scope || event.createdAt > now+300000) invalid();
+  if (['contact.dnd_changed','contact.tags_changed','contact.tag_added','contact.tag_removed','workflow.continue'].includes(event.eventType) || event.sourceModule !== scope || event.createdAt > now+300000) invalid();
   return event;
 }
