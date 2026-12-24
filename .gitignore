@@ -3,7 +3,6 @@
 node_modules/
 
 .env.*
-!.env.example
 *.sqlite
 *.sqlite-*
 
@@ -46,6 +45,7 @@ coverage/
 # Host configuration and SSH identities
 *.env
 *.env.*
+!/.env.example
 id_rsa
 id_ed25519
 id_ecdsa
