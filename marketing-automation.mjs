@@ -1,9 +1,10 @@
+import {checkFolder,migrateLibrary} from './marketing-library.mjs';
 import {migrateDefinitions,activeDefinition,legacySave} from './automation-definitions.mjs';
 import {randomUUID} from 'node:crypto';
 const DAY=86400;
 const fmtDate=v=>Number.isFinite(v)&&v>0?new Intl.DateTimeFormat('en-GB',{dateStyle:'long',timeZone:'Europe/London'}).format(v*1000):'Not applicable';
 const fmtMoney=v=>Number.isSafeInteger(v)?new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(v/100):'Not applicable';
-export const variables=['name','service','amount','reference','due','paid','cycle','payment_link','portal_link'];
+export const variables=['name','full_name','service','amount','reference','due','paid','cycle','payment_link','portal_link'];
 export const sampleContext={name:'Alex',service:'Website maintenance',amount:15000,reference:'EXAMPLE-001',due:Math.floor(Date.now()/1000)+7*DAY,paid:Math.floor(Date.now()/1000),cycle:'month',link:'[Secure payment link]',portal:'[Secure Stripe customer portal link]'};
 const greet='Hi {{name}},\n\n', sign='\n\nFor billing questions, reply to this email.\n\nKind regards,\nFenn Digital', portal='\n\nView your billing account securely in Stripe:\n{{portal_link}}';
 const spec=[
@@ -29,7 +30,7 @@ function validateTemplate(input){
  return {name,subject,body,kind:input.kind};
 }
 export function renderTemplate(template,d){
- const values={name:String(d.name||'there').trim().split(' ')[0],service:d.service||'Fenn Digital services',amount:fmtMoney(d.amount),reference:d.reference||'Not applicable',due:fmtDate(d.due),paid:fmtDate(d.paid),cycle:d.cycle||'Not applicable',payment_link:d.link||'',portal_link:d.portal||''};
+ const values={full_name:String(d.name||'there').trim(),name:String(d.name||'there').trim().split(' ')[0],service:d.service||'Fenn Digital services',amount:fmtMoney(d.amount),reference:d.reference||'Not applicable',due:fmtDate(d.due),paid:fmtDate(d.paid),cycle:d.cycle||'Not applicable',payment_link:d.link||'',portal_link:d.portal||''};
  const render=(s,subject=false)=>s.replace(/{{\s*([a-z_]+)\s*}}/g,(_,k)=>String(values[k]??'').replace(subject?/[\r\n\x00-\x1f]/g:/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,' '));
  const subject=render(template.subject,true),body=render(template.body);
  if(subject.length>200||body.length>20000)throw Error('Rendered email is too large');
@@ -44,41 +45,44 @@ export function migrateMarketingAutomation(db){
  CREATE TABLE IF NOT EXISTS native_invoice_watch(mode TEXT NOT NULL,account_id TEXT NOT NULL,provider_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(mode,account_id,provider_id));`);
  for(const t of triggerDefinitions){
   const id='builtin-'+t.id,at=Date.now();
-  db.prepare("INSERT OR IGNORE INTO marketing_templates VALUES(?,?,'transactional',1,?)").run(id,t.label,at);
+  db.prepare("INSERT OR IGNORE INTO marketing_templates(id,name,kind,current_version,created_at) VALUES(?,?,'transactional',1,?)").run(id,t.label,at);
   db.prepare('INSERT OR IGNORE INTO marketing_template_versions VALUES(?,1,?,?,?)').run(id,t.subject,t.body,at);
   db.prepare("INSERT OR IGNORE INTO native_workflows(trigger,enabled,template_id,updated_at) VALUES(?,?,?,?)").run(t.id,Number(t.enabled),id,at);
  }
  migrateDefinitions(db,triggerDefinitions);
+ migrateLibrary(db);
 }
 export function templateVersion(db,id,version){
- const t=db.prepare('SELECT t.id,t.name,t.kind,v.version,v.subject,v.body,v.created_at FROM marketing_templates t JOIN marketing_template_versions v ON v.template_id=t.id AND v.version=COALESCE(?,t.current_version) WHERE t.id=?').get(version??null,id);
+ const t=db.prepare('SELECT t.id,t.name,t.kind,t.folder_id,t.archived,v.version,v.subject,v.body,v.created_at FROM marketing_templates t JOIN marketing_template_versions v ON v.template_id=t.id AND v.version=COALESCE(?,t.current_version) WHERE t.id=?').get(version??null,id);
  if(!t)throw Error('Template not found');return t;
 }
-export function templates(db){return db.prepare('SELECT t.id,t.name,t.kind,t.current_version AS version,v.subject,v.body,v.created_at FROM marketing_templates t JOIN marketing_template_versions v ON v.template_id=t.id AND v.version=t.current_version ORDER BY t.name').all()}
+export function templates(db,archived=false){return db.prepare('SELECT t.id,t.name,t.kind,t.folder_id,t.archived,t.current_version AS version,v.subject,v.body,v.created_at FROM marketing_templates t JOIN marketing_template_versions v ON v.template_id=t.id AND v.version=t.current_version WHERE t.archived=? ORDER BY t.name').all(Number(archived))}
 export function saveTemplate(db,input){
  const t=validateTemplate(input),id=input.id||randomUUID(),old=db.prepare('SELECT * FROM marketing_templates WHERE id=?').get(id);
+ if(old?.archived)throw Error('Restore this template before editing');
  if(input.id&&!old)throw Error('Template not found');
  if(old&&(old.kind!==t.kind||old.current_version!==input.expectedVersion))throw Error('Template changed; refresh before editing');
  const version=(old?.current_version||0)+1,at=Date.now();
  db.exec('BEGIN IMMEDIATE');try{
-  if(old)db.prepare('UPDATE marketing_templates SET name=?,current_version=? WHERE id=?').run(t.name,version,id);
-  else db.prepare('INSERT INTO marketing_templates VALUES(?,?,?,?,?)').run(id,t.name,t.kind,version,at);
+  const folder=checkFolder(db,input.folderId===undefined?old?.folder_id:input.folderId);
+  if(old)db.prepare('UPDATE marketing_templates SET name=?,current_version=?,folder_id=? WHERE id=?').run(t.name,version,folder,id);
+  else db.prepare('INSERT INTO marketing_templates(id,name,kind,current_version,created_at,folder_id) VALUES(?,?,?,?,?,?)').run(id,t.name,t.kind,version,at,folder);
   db.prepare('INSERT INTO marketing_template_versions VALUES(?,?,?,?,?)').run(id,version,t.subject,t.body,at);db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
  return templateVersion(db,id,version);
 }
-export function duplicateTemplate(db,id){const t=templateVersion(db,id);return saveTemplate(db,{name:(t.name+' (copy)').slice(0,120),kind:t.kind,subject:t.subject,body:t.body})}
+export function duplicateTemplate(db,id){const t=templateVersion(db,id);return saveTemplate(db,{folderId:t.folder_id,name:(t.name+' (copy)').slice(0,120),kind:t.kind,subject:t.subject,body:t.body})}
 export function templateHistory(db,id){templateVersion(db,id);return db.prepare('SELECT version,subject,body,created_at FROM marketing_template_versions WHERE template_id=? ORDER BY version DESC').all(id)}
 export function workflows(db){return db.prepare('SELECT w.*,t.name AS template_name FROM native_workflows w JOIN marketing_templates t ON t.id=w.template_id ORDER BY w.trigger').all().map(w=>({...w,trigger_label:triggerDefinitions.find(t=>t.id===w.trigger)?.trigger,label:triggerDefinitions.find(t=>t.id===w.trigger)?.label}))}
 export function saveWorkflow(db,input){
  if(!triggers.has(input.trigger)||typeof input.enabled!=='boolean'||input.action!=='send_email'||!['any','invoice','subscription'].includes(input.conditionKind)||!Number.isInteger(input.minAmount)||input.minAmount<0||input.minAmount>99999999)throw Error('Invalid workflow');
- if(templateVersion(db,input.templateId).kind!=='transactional')throw Error('Billing workflows require a transactional template');
+ if(templateVersion(db,input.templateId).archived||templateVersion(db,input.templateId).kind!=='transactional')throw Error('Billing workflows require a transactional template');
  legacySave(db,input,Date.now());
  return workflows(db).find(w=>w.trigger===input.trigger);
 }
 export function setBillingOverride(db,recordId,id){
  if(!id)return;
- const t=templateVersion(db,id);if(t.kind!=='transactional')throw Error('Choose a transactional template');
+ const t=templateVersion(db,id);if(t.archived||t.kind!=='transactional')throw Error('Choose a transactional template');
  const prior=db.prepare('SELECT template_id,version FROM billing_template_overrides WHERE record_id=?').get(recordId);
  if(prior&&prior.template_id!==id)throw Error('Existing draft template cannot be changed');
  db.prepare('INSERT OR IGNORE INTO billing_template_overrides VALUES(?,?,?)').run(recordId,t.id,t.version);

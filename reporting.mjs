@@ -46,8 +46,11 @@ function snapshotReport(db, range) {
   const closedEvents=scoped("SELECT to_stage AS stage,COUNT(DISTINCT opportunity_id) AS count FROM opportunity_history WHERE happened_at>=? AND happened_at<? AND to_stage IN ('won','lost') AND (from_stage IS NULL OR from_stage<>to_stage) GROUP BY to_stage ORDER BY to_stage");
   const bookingEmail=scoped("SELECT state, COUNT(*) AS count FROM notification_jobs WHERE channel='email' AND due_at>=? AND due_at<? GROUP BY state ORDER BY state");
   const billingEmail=scoped('SELECT mode,state,COUNT(*) AS count FROM billing_notice_jobs WHERE created_at>=? AND created_at<? GROUP BY mode,state ORDER BY mode,state');
-  const campaigns=scoped('SELECT d.state,COUNT(*) AS count,COALESCE(SUM((SELECT COUNT(*) FROM campaign_candidates c WHERE c.campaign_id=d.id)),0) AS candidates FROM campaign_drafts d WHERE d.created_at>=? AND d.created_at<? GROUP BY d.state ORDER BY d.state');
-  const campaignDetails=scoped('SELECT d.title,d.state,COUNT(c.contact_id) AS candidates FROM campaign_drafts d LEFT JOIN campaign_candidates c ON c.campaign_id=d.id WHERE d.created_at>=? AND d.created_at<? GROUP BY d.id,d.title,d.state ORDER BY d.created_at DESC,d.id');
+  const extended=!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_campaigns'").get();
+  const source=extended?'campaign_drafts d LEFT JOIN marketing_campaigns m ON m.id=d.id':'campaign_drafts d';
+  const status=extended?'COALESCE(m.status,d.state)':'d.state';
+  const campaigns=scoped(`SELECT ${status} AS state,COUNT(*) AS count,COALESCE(SUM((SELECT COUNT(*) FROM campaign_candidates c WHERE c.campaign_id=d.id)),0) AS candidates FROM ${source} WHERE d.created_at>=? AND d.created_at<? GROUP BY ${status} ORDER BY ${status}`);
+  const campaignDetails=scoped(`SELECT d.title,${status} AS state,COUNT(c.contact_id) AS candidates FROM ${source} LEFT JOIN campaign_candidates c ON c.campaign_id=d.id WHERE d.created_at>=? AND d.created_at<? GROUP BY d.id,d.title,${status} ORDER BY d.created_at DESC,d.id`);
   return {range:{from,to}, contacts:filtered?null:count('contacts'), contactsAllTime:count('contacts'), stages,total,open:total-won-lost,won,lost,closed:won+lost,winRate:won+lost?won/(won+lost):null,
     bookings,bookingDays,bookingCount:bookings.reduce((n,r)=>n+r.count,0),conversions,forwardConversions,closedEvents,bookingEmail,billingEmail,campaigns,campaignDetails,
     limitations:['Contacts have no creation date; filtered contact count unavailable.',
@@ -55,5 +58,5 @@ function snapshotReport(db, range) {
     'Conversion rows are distinct recorded opportunities moving between stages in the period; denominator is distinct opportunities exiting the source stage. Repeat moves to different destinations can overlap.',
     'Forward conversion uses recorded entrants and later direct moves to the next stage within the period. Closed event counts are distinct opportunities entering won or lost; historical monetary values were not recorded.',
     'Booking counts use creation date and current state. Booking email jobs use scheduled due date; billing jobs use creation date and their current recorded outcome, not delivery dates.',
-    'Campaign drafts and candidate selections are recorded; attributed sends, delivery, opens, clicks and revenue are unavailable.']};
+    'Campaign statuses reflect the current state. Candidate counts cover static selections only and exclude dynamic Smart List membership. Marketing Statistics shows attributed sends. Delivery and engagement require provider evidence. Revenue attribution is unavailable.']};
 }

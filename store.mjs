@@ -14,8 +14,8 @@ export function openStore(directory = defaultDataDir) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(resolve(directory, 'crm.sqlite'));
   db.exec(`
-    PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS contacts (
       id TEXT PRIMARY KEY, source_id TEXT UNIQUE, name TEXT NOT NULL,

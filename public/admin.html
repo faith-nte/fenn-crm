@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fenn Digital CRM</title>
   <link rel="stylesheet" href="/styles.css">
+  <script defer src="/marketing-stats.js"></script>
+  <script defer src="/marketing-campaigns.js"></script>
   <script type="module" src="/admin.js"></script>
 </head>
 <body class="admin-body">
@@ -129,15 +131,56 @@
       </dialog>
     </section>
 <section id="marketing" hidden>
- <div class="section-heading"><div><h1>Marketing</h1><p class="muted">Email templates, campaign drafts and delivery history.</p></div></div>
- <nav class="marketing-tabs" aria-label="Email workspace"><button type="button" class="outline" data-marketing-tab="templates">Email templates</button><button type="button" class="outline" data-marketing-tab="campaigns">Campaigns</button><button type="button" class="outline" data-marketing-tab="delivery">Delivery history</button></nav>
+ <div class="section-heading"><h1>Marketing</h1></div>
+ <nav class="marketing-tabs" aria-label="Email workspace">
+  <button type="button" class="outline" data-marketing-tab="statistics">Statistics</button>
+  <button type="button" class="outline" data-marketing-tab="campaigns">Campaigns</button>
+  <button type="button" class="outline" data-marketing-tab="templates">Templates</button>
+ </nav>
  <p id="marketing-status" role="status"></p>
- <section id="marketing-templates" class="marketing-layout">
-  <div class="card marketing-list"><div class="section-heading"><h2>Template library</h2><button type="button" class="primary" id="template-new">New template</button></div><div id="template-list"></div></div>
-  <section class="card"><h2 id="template-heading">New template</h2><form id="template-form"><label>Name<input id="template-name" maxlength="120" required></label><label>Category<select id="template-kind"><option value="transactional">Transactional</option><option value="marketing">Marketing</option></select></label><label>Subject<input id="template-subject" maxlength="200" required></label><label>Message<textarea id="template-body" maxlength="20000" rows="12" required></textarea></label><p class="muted" id="template-variables"></p><div class="actions"><button class="primary" type="submit">Save version</button><button class="outline" type="button" id="template-duplicate" disabled>Duplicate</button><button class="outline" type="button" id="template-preview" disabled>Preview saved version</button><button class="outline" type="button" id="template-test" disabled>Send owner test</button></div></form><p id="template-status" role="status"></p><section id="template-preview-area" hidden><h3 id="template-preview-subject"></h3><pre id="template-preview-body" class="email-preview"></pre></section><h3>Version history</h3><div id="template-history"></div></section>
- </section><section id="marketing-campaigns" hidden><div class="growth-panel"><div class="section-heading"><div><h2>Email campaigns</h2><p class="muted">Draft only · Delivery disabled</p></div></div><form id="growth-campaign-form"><label>Reusable marketing template<select id="campaign-template"><option value="">Start blank</option></select></label><label>Campaign name<input id="growth-campaign-title" required maxlength="200"></label><label>Subject<input id="growth-campaign-subject" required maxlength="200"></label><label>Message<textarea id="growth-campaign-body" required maxlength="20000" rows="5"></textarea></label><label>Find recipients<input type="search" id="growth-campaign-search" placeholder="Search contacts" autocomplete="off"></label><div id="growth-candidate-results" class="growth-candidates" aria-live="polite"></div><p id="growth-candidate-count" role="status">0 selected</p><button type="submit" class="primary">Save draft and check eligibility</button><p id="growth-campaign-status" role="status"></p></form><details class="growth-permissions"><summary>Record marketing permission</summary><form id="growth-permission-form"><label>Contact from search results<select id="growth-permission-contact" required><option value="">Choose contact</option></select></label><label>Decision<select id="growth-permission-decision" required><option value="">Choose decision</option><option value="allow">Permission confirmed</option><option value="deny">Permission withdrawn</option></select></label><label>Evidence (source and date)<input id="growth-permission-evidence" maxlength="500" required placeholder="Record the evidence you obtained"></label><button type="submit" class="outline">Record permission</button><p id="growth-permission-status" role="status"></p></form></details><h3>Saved drafts</h3><div id="growth-drafts"></div><div id="growth-draft-detail" aria-live="polite"></div></div></section><section id="marketing-delivery" class="card" hidden><h2>Delivery history</h2><div id="marketing-history"></div></section>
+ <section id="marketing-statistics"></section>
+ <section id="marketing-campaigns" hidden></section>
+ <section id="marketing-templates" class="marketing-layout" hidden>
+  <div class="card marketing-list">
+   <div class="section-heading"><h2>Library</h2><button type="button" class="primary" id="template-new">New template</button></div>
+   <label>Search templates<input id="template-search" type="search" placeholder="Name, subject or message"></label>
+   <label>Browse folder<select id="folder-filter"></select></label>
+   <div class="mt-tools"><button class="outline" id="folder-new">New folder</button><button class="outline" id="folder-edit" disabled>Manage folder</button></div>
+   <form id="folder-form" hidden>
+    <label>Folder name<input required maxlength="80" id="folder-name"></label>
+    <label>Parent folder<select id="folder-parent"></select></label>
+    <div class="mt-tools"><button class="primary">Save folder</button><button type="button" class="outline" id="folder-archive">Archive</button><button type="button" class="outline" id="folder-close">Cancel</button></div>
+    <p id="folder-status" role="status"></p>
+   </form>
+   <div id="template-list"></div>
+  </div>
+  <section class="card">
+   <h2 id="template-heading">New template</h2>
+   <form id="template-form">
+    <label>Name<input id="template-name" maxlength="120" required></label>
+    <div class="mt-fields">
+     <label>Category<select id="template-kind"><option value="marketing">Marketing</option><option value="transactional">Transactional</option></select></label>
+     <label>Folder<select id="template-folder"></select></label>
+    </div>
+    <label>Subject<input id="template-subject" maxlength="200" required></label>
+    <div class="mt-tools"><label>Insert variable<select id="template-variables"></select></label><button type="button" class="outline" id="template-insert">Insert</button></div>
+    <label>Message<textarea id="template-body" maxlength="20000" rows="9" required></textarea></label>
+    <div class="mt-tools">
+     <button class="primary" type="submit" id="template-save">Save version</button>
+     <button class="outline" type="button" id="template-duplicate" disabled>Duplicate</button>
+     <button class="outline" type="button" id="template-preview" disabled>Preview saved version</button>
+     <button class="outline" type="button" id="template-test" disabled>Send owner test</button>
+     <button class="outline" type="button" id="template-archive" disabled>Archive</button>
+    </div>
+   </form>
+   <p id="template-status" role="status"></p>
+   <section id="template-preview-area" hidden><p class="muted">Preview with example values</p><h3 id="template-preview-subject"></h3><pre id="template-preview-body" class="email-preview"></pre></section>
+   <details><summary>Version history</summary><div id="template-history"></div></details>
+  </section>
  </section>
- <section id="automation" hidden>
+ <details id="marketing-delivery" class="card"><summary>Delivery history</summary><div id="marketing-history"></div></details>
+</section>
+<section id="automation" hidden>
  <div class="section-heading"><div><h1>Automation</h1><p class="muted">Manage native event-driven automations.</p></div><button type="button" class="primary" id="automation-new">Create Automation</button></div>
  <section class="card automation-panel" aria-labelledby="automation-list-title">
  <div class="section-heading"><h2 id="automation-list-title">Automations</h2><span class="muted" id="automation-count" aria-live="polite"></span></div>

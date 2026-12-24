@@ -14,11 +14,11 @@ export const noticeTypes = {
   subscription_cancelled: 'subscription.cancellation_notice'
 };
 const sources = {
-  contact: 'contacts', appointment: 'bookings', opportunity: 'pipeline',
+  marketing: 'marketing', contact: 'contacts', appointment: 'bookings', opportunity: 'pipeline',
   invoice: 'billing', payment: 'billing', subscription: 'billing'
 };
 const types = new Set([
-  'contact.created','contact.updated','appointment.confirmed','appointment.released',
+  'marketing.step','contact.created','contact.updated','appointment.confirmed','appointment.released',
   'appointment.rescheduled','opportunity.created','opportunity.stage_changed',
   'invoice.created','invoice.opened','invoice.closed','payment.succeeded',
   'subscription.created','subscription.activated','subscription.cancelled',

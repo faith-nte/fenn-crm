@@ -19,7 +19,7 @@ export function migrateDefinitions(db,triggers){
  SELECT ?,?,?,trigger,CASE enabled WHEN 1 THEN 'active' ELSE 'paused' END,action,template_id,condition_kind,min_amount,updated_at,updated_at FROM native_workflows WHERE trigger=?`).run(legacyId(t.id),t.label,t.trigger,t.id);
 }
 export function definitions(db,triggers){
- return {triggers:triggers.map(t=>({id:t.id,label:t.trigger,name:t.label})),definitions:db.prepare(`SELECT d.*,t.name AS template_name FROM automation_definitions d LEFT JOIN marketing_templates t ON t.id=d.template_id ORDER BY CASE status WHEN 'archived' THEN 1 ELSE 0 END,name COLLATE NOCASE,id`).all().map(d=>({...d,action:d.crm_action??d.action}))};
+ return {triggers:triggers.map(t=>({id:t.id,label:t.trigger,name:t.label})),definitions:db.prepare(`SELECT d.*,t.name AS template_name FROM automation_definitions d LEFT JOIN marketing_templates t ON t.id=d.template_id WHERE d.trigger<>'marketing.step' ORDER BY CASE status WHEN 'archived' THEN 1 ELSE 0 END,name COLLATE NOCASE,id`).all().map(d=>({...d,action:d.crm_action??d.action}))};
 }
 export function activeDefinition(db,trigger){return db.prepare("SELECT * FROM automation_definitions WHERE trigger=? AND status='active'").get(trigger)}
 export function jobDefinition(db,j){const d=get(db,j.automation_id||legacyId(j.type));return d?.status==='active'&&d.trigger===j.type&&d.activation===(j.automation_activation??1)?d:null}
@@ -36,7 +36,7 @@ function validated(db,input,triggers){
  if(!triggers.some(t=>t.id===input.trigger)||!['any','invoice','subscription'].includes(input.conditionKind)||!Number.isSafeInteger(input.minAmount)||input.minAmount<0||input.minAmount>99999999||!Number.isSafeInteger(input.delaySeconds)||input.delaySeconds<0||input.delaySeconds>604800||input.delaySeconds%60!==0||!['send_email','send_sms'].includes(input.action))throw Error('Invalid automation configuration');
  let template=null;
  if(input.action==='send_email'){
-  template=db.prepare('SELECT id,kind FROM marketing_templates WHERE id=?').get(input.templateId??'');
+  template=db.prepare('SELECT id,kind FROM marketing_templates WHERE archived=0 AND id=?').get(input.templateId??'');
   if(template?.kind!=='transactional')throw Error('Choose a transactional email template from Marketing');
  }
  return [name,description,input.trigger,input.action,template?.id??null,input.conditionKind,input.minAmount,input.delaySeconds];
