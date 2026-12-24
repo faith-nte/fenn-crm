@@ -15,7 +15,7 @@ import time
 
 ROOT = Path('/srv/fenn')
 CONFIG = Path('/opt/fenn-release/site.json')
-GATES = ('CRM_SMTP_ENABLED', 'CRM_SMTP_MANUAL', 'CRM_AUTOMATION_EMAIL',
+GATES = ('CRM_SMTP_ENABLED', 'CRM_SMTP_MANUAL', 'CRM_SMTP_TEST', 'CRM_AUTOMATION_EMAIL',
          'CRM_NOTIFICATION_EMAIL', 'CRM_NOTIFICATION_SMS', 'CRM_BILLING_EMAIL',
          'CRM_CAMPAIGN_EMAIL', 'CRM_MARKETING_TEST_EMAIL')
 QUEUES = ('crm_automation_jobs', 'billing_notice_jobs', 'notification_jobs',
@@ -67,13 +67,27 @@ def request(port, path, credential=None):
         conn.close()
 
 
-def check_process(pid, expected, data, port, legacy=None):
+def check_delivery(env, manual_smtp):
+    require(type(manual_smtp) is bool, 'invalid SMTP policy')
+    for key in GATES:
+        expected = '1' if manual_smtp and key in ('CRM_SMTP_ENABLED', 'CRM_SMTP_MANUAL') else '0'
+        require(env.get(key, '0') == expected, 'delivery policy mismatch')
+
+
+def check_settings(settings, manual_smtp):
+    require(settings.get('ready') is manual_smtp, 'owner settings')
+    if manual_smtp:
+        require(settings.get('manualReady') is True and settings.get('verified') is True,
+                'manual SMTP unavailable')
+
+
+def check_process(pid, expected, data, port, legacy=None, *, manual_smtp=False):
     proc = Path('/proc') / str(pid)
     actual = (proc / 'cwd').resolve(strict=True)
     require(actual == expected or actual == legacy, 'wrong working directory')
     require(any(p.resolve() == data/'crm.sqlite' for p in (proc / 'fd').iterdir()), 'wrong database')
     env = dict(item.split('=', 1) for item in (proc/'environ').read_text().split('\0') if '=' in item)
-    require(all(env.get(key, '0') == '0' for key in GATES), 'delivery enabled')
+    check_delivery(env, manual_smtp)
     require(env.get('CRM_ACCESS_LOGIN') == '1', 'owner access')
     status, body = request(port, '/health')
     require(status == 200 and json.loads(body).get('ok') is True, 'health')
@@ -82,7 +96,8 @@ def check_process(pid, expected, data, port, legacy=None):
     password = (data/'admin-password').read_text().strip()
     credential = base64.b64encode(('admin:'+password).encode()).decode()
     status, body = request(port, path, credential)
-    require(status == 200 and json.loads(body).get('ready') is False, 'owner settings')
+    require(status == 200, 'owner settings')
+    check_settings(json.loads(body), manual_smtp)
     return actual
 
 
@@ -98,7 +113,8 @@ def main(action):
         try:
             pid = int(subprocess.check_output(['/usr/bin/systemctl','show','fenn-crm.service','-p','MainPID','--value']))
             require(pid > 1, 'no PID')
-            actual = check_process(pid, release, data, cfg['port'], prior if action == 'preflight' else None)
+            actual = check_process(pid, release, data, cfg['port'], prior if action == 'preflight' else None,
+                                   manual_smtp=cfg.get('manual_smtp', False))
             if actual != prior:
                 require((actual/'server.mjs').is_file(), 'missing entry point')
             break
