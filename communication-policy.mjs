@@ -9,6 +9,12 @@ export function migratePreferences(db){
  CREATE TABLE IF NOT EXISTS contact_preference_audit(id INTEGER PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),source TEXT NOT NULL,at INTEGER NOT NULL,previous TEXT NOT NULL,current TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS marketing_email_suppressions(address_hash TEXT PRIMARY KEY,at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS marketing_permission_audit(id INTEGER PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),permitted INTEGER NOT NULL,at INTEGER NOT NULL);
+ -- An address edit (including imports) cannot transfer consent. Keep prior
+ -- evidence in the audit and never clear a withdrawal or address suppression.
+ CREATE TRIGGER IF NOT EXISTS marketing_address_change AFTER UPDATE OF email ON contacts
+ WHEN lower(trim(OLD.email))<>lower(trim(NEW.email)) BEGIN
+ DELETE FROM marketing_permissions WHERE contact_id=NEW.id AND permitted=1;
+ END;
  CREATE TRIGGER IF NOT EXISTS preference_marketing_insert AFTER INSERT ON marketing_permissions BEGIN
  INSERT INTO marketing_permission_audit(contact_id,permitted,at) VALUES(NEW.contact_id,NEW.permitted,NEW.recorded_at);
  END;
@@ -43,6 +49,7 @@ export function rememberWithdrawal(db,id,at){
 }
 export function communicationAllowed(db,id,channel,category='transactional',address){
  if(!id||!['email','sms'].includes(channel))return false;
+ if(exists(db,'contact_details')&&db.prepare('SELECT archived_at FROM contact_details WHERE contact_id=?').get(id)?.archived_at)return false;
  let p;try{p=preferences(db,id)}catch{return false}
  if(p.global||p.legacyGlobal||p[channel]||p[channel==='email'?'legacyEmail':'legacySms'])return false;
  const c=db.prepare('SELECT email,phone FROM contacts WHERE id=?').get(id);

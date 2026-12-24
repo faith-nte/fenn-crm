@@ -121,6 +121,10 @@ export function importConversations(db, rows) {
   });
 }
 
+const readEnabled=db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_read_state'").get();
+export function markConversationRead(db,{conversationId,messageId}){
+ const m=db.prepare('SELECT id,sent_at FROM conversation_messages WHERE conversation_id=? AND id=?').get(conversationId,messageId);if(!m)throw Error('Message not found in conversation');
+ db.prepare("INSERT INTO conversation_read_state VALUES(?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET read_at=excluded.read_at,message_id=excluded.message_id WHERE excluded.read_at>conversation_read_state.read_at OR (excluded.read_at=conversation_read_state.read_at AND excluded.message_id>conversation_read_state.message_id)").run(conversationId,m.sent_at,m.id);return {ok:true};}
 export function listConversations(db, search, contact, offset) {
   const filter = `WHERE (? = '' OR c.id = ?) AND
     (instr(lower(c.name), ?) OR instr(lower(c.email), ?) OR instr(c.phone, ?))`;
@@ -128,7 +132,8 @@ export function listConversations(db, search, contact, offset) {
   const { total } = db.prepare(`SELECT count(*) AS total FROM conversations t JOIN contacts c ON c.id = t.contact_id ${filter}`).get(...args);
   const threads = db.prepare(`
     SELECT t.id, c.id AS contactId, c.name, c.email, c.phone, m.sent_at AS sentAt,
-      m.channel, substr(m.subject, 1, 160) AS subject
+      m.channel, substr(m.subject, 1, 160) AS subject,
+      ${readEnabled(db)?"(SELECT count(*) FROM conversation_messages i LEFT JOIN conversation_read_state r ON r.conversation_id=i.conversation_id WHERE i.conversation_id=t.id AND i.direction='inbound' AND (r.conversation_id IS NULL OR i.sent_at>r.read_at OR (i.sent_at=r.read_at AND i.id>r.message_id)))":'0'} AS unread
     FROM conversations t JOIN contacts c ON c.id = t.contact_id
     JOIN conversation_messages m ON m.id = (
       SELECT id FROM conversation_messages WHERE conversation_id = t.id ORDER BY sent_at DESC, id DESC LIMIT 1

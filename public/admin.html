@@ -45,36 +45,7 @@
   </div>
 </section>
 <section id="pipeline" hidden><div class="section-heading"><div><h1>Lead pipeline</h1><p class="muted">Track enquiries and opportunities through to a decision.</p></div><button class="primary" type="button" id="pipeline-new">New opportunity</button></div><p id="pipeline-status" role="status"></p><div class="metric-grid" id="pipeline-summary"></div><div class="pipeline-board" id="pipeline-board" aria-label="Pipeline stages"></div><section class="growth-tools" aria-label="Growth tools"><div class="growth-panel"><div class="section-heading"><div><h2>Pipeline performance</h2><p class="muted">Opportunity totals and conversion performance.</p></div><button id="growth-export" type="button" class="outline">Export CSV</button></div><div id="growth-report" aria-live="polite"></div><p id="growth-report-status" role="status"></p></div></section><dialog id="pipeline-dialog" aria-labelledby="pipeline-dialog-title"><div class="dialog-heading"><h2 id="pipeline-dialog-title">New opportunity</h2><form method="dialog"><button class="outline">Close</button></form></div><form id="pipeline-create"><label>Find contact<input type="search" id="pipeline-search" placeholder="Search name or email" autocomplete="off"></label><label>Contact<select id="pipeline-contact" required><option value="">Choose contact</option></select></label><label>Opportunity title<input id="pipeline-title" required maxlength="200"></label><label>Potential value (£), optional<input type="number" min="0" max="100000000" step="0.01" id="pipeline-value"></label><p id="pipeline-create-status" role="status"></p><button class="primary" type="submit">Create opportunity</button></form></dialog></section>
-<section id="contacts" hidden>
-      <div class="section-heading">
-        <div><h1>Contacts</h1><p class="muted" id="contact-total"></p></div>
-        <div class="actions">
-          <button class="outline" id="import-file" type="button">Import JSON</button>
-          <button class="primary" id="import-archive" type="button">Import Fenn archive</button>
-          <input id="contact-file" type="file" accept=".json,application/json" hidden>
-        </div>
-      </div>
-      <p id="import-status" role="status"></p>
-      <div class="card">
-        <div class="filter"><label for="contact-search">Search contacts</label><input id="contact-search" type="search" placeholder="Name, email, phone or tag"></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Tags</th></tr></thead>
-            <tbody id="contact-rows"></tbody>
-          </table>
-        </div>
-        <div class="pager"><button class="outline" type="button" id="page-previous">Previous</button><span id="page-label"></span><button class="outline" type="button" id="page-next">Next</button></div>
-      </div>
-      <dialog id="contact-dialog">
-        <div class="dialog-heading"><h2 id="contact-name">Contact details</h2><form method="dialog"><button class="outline" type="submit">Close</button></form></div>
-        <p id="contact-company"></p>
-        <a id="contact-conversations" class="text-button" hidden>View conversations</a>
-        <section aria-labelledby="notes-heading"><h3 id="notes-heading">Notes</h3><ul id="contact-notes"></ul></section>
-        <section aria-labelledby="tasks-heading"><h3 id="tasks-heading">Tasks</h3><ul id="contact-tasks"></ul></section>
-        <div id="contact-preferences"></div>
-        <p id="contact-detail-status" role="status"></p>
-      </dialog>
-    </section>
+<section id="contacts" hidden><div id="contact-management-root"></div></section>
     <section id="conversations" hidden>
       <div class="section-heading">
         <div><h1>Conversations</h1><p class="muted" id="email-account-status">Imported conversation history</p></div>

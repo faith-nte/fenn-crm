@@ -1,0 +1,104 @@
+// Optional UI check with Playwright installed. Uses an isolated loopback demo.
+import {createRequire} from 'node:module';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import {openStore} from './store.mjs';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const directory=mkdtempSync(join(tmpdir(),'fenn-contact-browser-'));
+const db=openStore(directory);
+db.exec(`INSERT INTO contacts VALUES('fixture',NULL,'Existing','fixture@example.invalid','','[]',NULL);
+  INSERT INTO conversations VALUES('thread','fixture');
+  INSERT INTO conversation_messages VALUES('msg','thread',123456789,'TYPE_EMAIL','inbound','received','Synthetic subject','Synthetic body','text/plain','[]');`);
+db.close();
+const probe=createServer();
+probe.listen(0,'127.0.0.1');
+await once(probe,'listening');
+const port=probe.address().port;
+await new Promise(r=>probe.close(r));
+const origin='http://127.0.0.1:'+port;
+const child=spawn(process.execPath,['server.mjs'],{env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_URL:origin,CRM_ADMIN_PASSWORD:'fixture-only'},stdio:'inherit'});
+let browser;
+try{
+  for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)break}catch{}await delay(100)}
+  const url=origin+'/admin/api/contacts';
+  assert.equal((await fetch(url)).status,401);
+  const Authorization='Basic '+Buffer.from('admin:fixture-only').toString('base64');
+  for(const headers of [{Authorization},{Authorization,Origin:'https://elsewhere.invalid'}])
+    assert.equal((await fetch(url,{method:'POST',headers})).status,403);
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  for(const width of [1366,390]){
+    const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
+    page.setDefaultTimeout(5000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('dialog',d=>d.accept(d.message().includes('RESTORE')?'RESTORE':'ARCHIVE'));
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    const form=page.locator('.contact-profile-dialog');
+    const fill=(label,value)=>form.getByLabel(label,{exact:true}).fill(value);
+    await page.goto(origin+'/admin/');
+    await page.locator('.contact-panel tbody button').first().waitFor();
+    await click('Tags');
+    await page.getByLabel('Tag name').fill('Tag '+width);
+    await click('Create tag');
+    await page.getByRole('cell',{name:'Tag '+width}).waitFor();
+    await click('Contacts');
+    await click('+ Add Contact');
+    await fill('First name','Test '+width);
+    await fill('Email address','test'+width+'@example.invalid');
+    await form.getByLabel('Tag '+width).check();
+    await click('Add field');
+    await fill('Field name','Region');
+    await fill('Value','West');
+    await click('Create contact');
+    await form.getByRole('button',{name:'Save changes'}).waitFor();
+    assert.equal(await form.getByLabel('Value').inputValue(),'West');
+    await fill('Company','Test company '+width);
+    await click('Save changes');
+    await page.getByRole('cell',{name:'Test company '+width,exact:true}).first().waitFor();
+    await form.getByRole('heading',{name:'Test '+width}).waitFor();
+    await click('Archive contact');
+    await form.waitFor({state:'hidden'});
+    await page.getByRole('combobox',{name:'Status'}).selectOption('archived');
+    await click('Test '+width);
+    await click('Restore contact');
+    await form.waitFor({state:'hidden'});
+    await page.getByRole('combobox',{name:'Status'}).selectOption('active');
+    const selectExisting=page.getByLabel('Select Existing',{exact:true});
+    await selectExisting.check();
+    await click('Update tags');
+    await form.getByLabel('Tag '+width).check();
+    await click('Add tags');
+    await form.waitFor({state:'hidden'});
+    await page.locator('tr').filter({hasText:'Existing'}).getByText('Tag '+width).waitFor();
+    await click('Smart Lists');
+    await click('+ Create Smart List');
+    await fill('List name','Group '+width);
+    await form.getByRole('combobox',{name:'Tag',exact:true}).selectOption({label:'Tag '+width+' (2)'});
+    await click('Save Smart List');
+    await page.getByText('1–2 of 2',{exact:true}).waitFor();
+    await click('Existing');
+    await form.getByLabel('Do not disturb · Email').check();
+    await click('Save preferences');
+    await form.getByText('Preferences saved.').waitFor();
+    await click('Messages');
+    const link=form.locator('a.contact-history-item');
+    await link.waitFor();
+    assert.equal((await link.textContent()).includes('unread'),width===1366);
+    await link.click();
+    await page.getByText('Synthetic body').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.thread-summary')?.textContent==='Synthetic subject');
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('Contacts browser checks passed at',width);
+  }
+}finally{
+  await browser?.close();
+  if(child.exitCode===null){child.kill();await once(child,'exit')}
+  rmSync(directory,{recursive:true,force:true});
+}

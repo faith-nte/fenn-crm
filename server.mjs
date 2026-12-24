@@ -1,8 +1,10 @@
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
+import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
+import {markConversationRead} from './conversations.mjs';
 import {statistics} from './marketing-stats.mjs';
 import {folders,organise} from './marketing-library.mjs';
-import {migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
-import {migratePreferences,preferences,setPreferences} from './communication-policy.mjs';
+import {smartLists,migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
+import {migratePreferences,communicationAllowed,setPreferences} from './communication-policy.mjs';
 import {migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
@@ -74,6 +76,7 @@ migrateCrmAutomation(db);
 migrateCampaigns(db);
 migratePreferences(db);
 migrateGraphs(db);
+migrateContacts(db);
 const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:graphHandlers(crmEventHandlers)});
 function processEvents(){
   try { events.drain(); reconcileGraphFailures(db); } catch { console.warn('Native outbox unavailable. Check database health.'); }
@@ -227,7 +230,7 @@ const server = createServer(async (request, response) => {
   
       const chunks=[];let bytes=0;for await(const chunk of request){bytes+=chunk.length;if(bytes>1048576)throw new BookingError(413,'Payload too large');chunks.push(chunk)}
       const raw=Buffer.concat(chunks),signature=request.headers['stripe-signature'];
-      if(billingNotices.active()){
+      if(noticeLiveConfig.webhookConfigured){
         let liveSignature=false;
         try{liveSignature=verifyStripeEvent(raw,signature,noticeLiveConfig.webhookSecret).livemode;}catch{}
         if(liveSignature){try{return json(response,await billingNotices.liveWebhook(raw,signature));}catch{throw new BookingError(503,'Live billing notification unavailable; retry later');}}
@@ -275,7 +278,7 @@ const server = createServer(async (request, response) => {
       if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
-      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/marketing-stats.js','/marketing-campaigns.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 
       if (path === '/admin/google/connect') return redirect(response, google.startAuthorization());
       if (path === '/admin/gmail/connect') return redirect(response, gmail.startAuthorization());
@@ -318,25 +321,13 @@ const server = createServer(async (request, response) => {
         }
         const thread = getConversation(db, path.slice('/admin/api/conversations/'.length), offset);
         if (!thread) throw new BookingError(404, 'Conversation not found.');
-        return json(response, thread);
+        return json(response, {...thread,emailAllowed:communicationAllowed(db,thread.contact.id,'email')});
       }
-      if (path === '/admin/api/contacts') {
-        const search = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 200);
-        const filter = "WHERE instr(lower(name),?) OR instr(email,?) OR instr(phone,?) OR instr(lower(tags),?)";
-        const args = [search, search, search, search];
-        const offset = Math.min(100_000, Math.max(0, Number.parseInt(url.searchParams.get('offset'), 10) || 0));
-        const count = db.prepare('SELECT count(*) AS total FROM contacts ' + filter).get(...args).total;
-        const rows = db.prepare('SELECT id,name,email,phone,tags FROM contacts ' + filter + ' ORDER BY name COLLATE NOCASE,id LIMIT 50 OFFSET ?')
-          .all(...args, offset).map((row) => ({ ...row, tags:JSON.parse(row.tags) }));
-        return json(response, { contacts:rows, total:count, offset });
-      }
-      if (path.startsWith('/admin/api/contacts/')) {
-        const id = path.split('/').at(-1);
-        const row = db.prepare('SELECT id,name,email,phone,tags,archive FROM contacts WHERE id=?').get(id);
-        if (!row) throw new BookingError(404, 'Contact not found.');
-        const source = row.archive ? JSON.parse(row.archive) : {};
-        const { total: conversations } = db.prepare('SELECT count(*) AS total FROM conversations WHERE contact_id = ?').get(id);
-        return json(response, { id, notes:source.notes ?? [], tasks:source.tasks ?? [], company:source.companyName || source.businessName || '', dnd:source.dnd, preferences:preferences(db,id), preferenceHistory:db.prepare('SELECT source,at,current FROM contact_preference_audit WHERE contact_id=? ORDER BY id DESC LIMIT 20').all(id), conversations });
+      if(path==='/admin/api/contact-lists')return json(response,smartLists(db));
+      if(path==='/admin/api/contact-tags')return json(response,listTags(db));
+      if(path==='/admin/api/contacts')return json(response,contactList(db,{q:url.searchParams.get('q'),offset:url.searchParams.get('offset'),tag:url.searchParams.get('tag'),listId:url.searchParams.get('listId'),archived:url.searchParams.get('archived')==='1'}));
+      if(path.startsWith('/admin/api/contacts/')){
+        try{return json(response,contactDetail(db,decodeURIComponent(path.split('/').at(-1))))}catch(e){throw new BookingError(404,'Contact not found or profile unavailable')}
       }
       if (path === '/api/booking') {
         const schedule = getSchedule();
@@ -382,6 +373,16 @@ const server = createServer(async (request, response) => {
          }
         }catch(e){throw new BookingError(400,e.message)}
         throw new BookingError(404,'Unknown CRM automation action.');
+      }
+      if(['/admin/api/contacts','/admin/api/contact-tags','/admin/api/contact-archive','/admin/api/conversation-read'].includes(path)){
+        if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change contact records.');
+        const payload=await input(request,64000);
+        try{
+          if(path.endsWith('/contacts'))return json(response,saveContact(db,payload));
+          if(path.endsWith('/contact-tags'))return json(response,tagAction(db,payload));
+          if(path.endsWith('/contact-archive'))return json(response,archiveContact(db,payload));
+          return json(response,markConversationRead(db,payload));
+        }catch(e){throw new BookingError(400,e.code?'Check the contact and refresh before retrying':e.message)}
       }
       if(['/admin/api/marketing/library','/admin/api/marketing/campaigns'].includes(path)){
         if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
