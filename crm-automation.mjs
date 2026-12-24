@@ -35,6 +35,7 @@ export function saveCrmWorkflow(db,input,at=Date.now()){
  if(stage&&(!stages.includes(stage)||!input.trigger.startsWith('opportunity.')))throw Error('Stage condition not supported');
  if(!Number.isSafeInteger(offset)||offset<0||offset>90*DAY||offset%MIN!==0||input.timing==='immediate'&&offset!==0||input.timing!=='immediate'&&offset<MIN||input.timing==='before_appointment'&&!['appointment.booked','appointment.rescheduled'].includes(input.trigger))throw Error('Invalid execution timing');
  const template=input.action==='send_email'?templateVersion(db,input.templateId):null;
+ if(template?.archived)throw Error('Choose a current template');
  // Billing template variables are not meaningful for generic CRM events.
  if(template&&/\{\{\s*(?:amount|reference|due|paid|cycle|payment_link|portal_link)\s*\}\}/.test(template.subject+template.body))throw Error('Choose a non-billing template');
  return atomic(db,()=>{
@@ -131,12 +132,15 @@ function handleCrmEvent(db,e,_jobKey,at){
  if(result.changes)audit(db,{key:id,type:trigger},state,reason,at);
  }
 }
+import {campaignEligible,handleCampaignStep} from './marketing-campaigns.mjs';
 export const crmEventHandlers=new Map(Object.keys(nativeToCrm).map(type=>[type,handleCrmEvent]));
 // Fixture helper only; production registers handlers in the single outbox worker.
+crmEventHandlers.set('marketing.step',handleCampaignStep);
 export function dispatchCrmEvents(db,at=Date.now()){
  nativeWorker(db,{handlers:crmEventHandlers,now:()=>at}).drain(100);
 }
 function currentDetails(db,j,at){
+ if(j.trigger==='marketing.step')return campaignEligible(db,j,at);
  if(j.graph_enrolment_id)return graphJobEligible(db,j,at);
  const w=get(db,j.workflow_id);
  if(!w||w.status!=='active'||w.version!==j.workflow_version)return null;
@@ -171,17 +175,19 @@ export function crmAutomationAlerts(db){
  const events=db.prepare("SELECT id,type AS trigger,created_at FROM native_outbox WHERE status='failed' AND type IN ("+Object.keys(nativeToCrm).map(()=>'?').join(',')+") ORDER BY created_at DESC LIMIT 100").all(...Object.keys(nativeToCrm));
  return {jobs,events,failedJobCount:db.prepare("SELECT count(*) n FROM crm_automation_jobs WHERE state='failed'").get().n};
 }
-export async function runCrmAutomation(db,{mail,mailbox,approvedMailbox='',enabled=false,verifyBooking,clock=Date.now}={}){
+export async function runCrmAutomation(db,{mail,mailbox,approvedMailbox='',enabled=false,campaignEnabled=false,verifyBooking,clock=Date.now}={}){
  let now=clock();
  // Pending and held jobs are invalidated even while delivery is disabled.
  for(const j of db.prepare("SELECT * FROM crm_automation_jobs WHERE state IN ('held','pending')").all()){
+ if(j.trigger==='marketing.step'&&j.next_at===Number.MAX_SAFE_INTEGER)continue;
  if(!(j.template_id?recheck(db,j,now):currentDetails(db,j,now)))finish(db,j,'cancelled','Event, recipient or condition changed',now);
  else if(!j.template_id&&j.state==='pending'&&j.next_at<=now)finish(db,j,'review','Internal review ready',now);
  }
  if(!enabled||!mail||!approvedMailbox||address(mailbox?.())!==address(approvedMailbox))return;
  // A previously interrupted send is retried with the same idempotency key.
  for(const j of db.prepare("SELECT * FROM crm_automation_jobs WHERE state='sending' AND lease_until<=?").all(now)){finish(db,j,j.attempts>=4?'failed':'pending',j.attempts>=4?'Interrupted delivery; owner review required':'Recover reserved delivery',now);}
- for(const j of db.prepare("SELECT * FROM crm_automation_jobs WHERE state='pending' AND approved_at IS NOT NULL AND next_at<=? ORDER BY next_at,id LIMIT 20").all(now)){
+ for(const j of db.prepare("SELECT * FROM crm_automation_jobs WHERE state='pending' AND approved_at IS NOT NULL AND next_at<=? AND (trigger<>'marketing.step' OR ?=1) ORDER BY next_at,id LIMIT 20").all(now,Number(campaignEnabled))){
+ if(j.trigger==='marketing.step'&&!campaignEnabled)continue;
  now=clock();const c=recheck(db,j,now);if(!c){finish(db,j,'cancelled','Event, recipient or condition changed',now);continue}
  if(!db.prepare("UPDATE crm_automation_jobs SET state='sending',attempts=attempts+1,lease_until=? WHERE id=? AND state='pending'").run(now+5*MIN,j.id).changes)continue;
  j.state='sending';

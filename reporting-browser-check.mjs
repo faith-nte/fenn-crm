@@ -71,9 +71,17 @@ try{
   await page.getByLabel('From (UTC)').fill('2026-12-24');await page.getByRole('button',{name:'Apply dates'}).click();await page.getByText('Start date must not follow end date',{exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:'Export CSV'}).isDisabled());
   await select.selectOption('all');await page.getByText('Report updated.',{exact:true}).waitFor();assert.equal(await metric('Bookings created'),'3');
   await page.screenshot({path:join(screenshots,label+'-report-final.png')});
-  await page.goto(origin+'/admin/marketing');await page.locator('#marketing').waitFor({state:'visible'});await page.locator('#template-list button').first().waitFor();assert.ok(await page.locator('#growth-campaign-form').count()===1);await page.screenshot({path:join(screenshots,label+'-marketing.png')});
+  await page.goto(origin+'/admin/marketing');
+  await page.locator('#marketing-statistics').getByText('Email performance',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-marketing-tab]').count(),3);
+  await page.screenshot({path:join(screenshots,label+'-marketing.png')});
+  for(const [tab,selector] of [['campaigns','.mc-table'],['templates','#template-list button']]){
+    await page.locator('[data-marketing-tab="'+tab+'"]').click();
+    await page.locator(selector).first().waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tab+' overflow');
+  }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Marketing page overflow');
-  await page.goto(origin+'/admin/automation');await page.locator('#automation').waitFor({state:'visible'});await page.locator('.workflow-card').first().waitFor();await page.screenshot({path:join(screenshots,label+'-automation.png')});
+  await page.goto(origin+'/admin/automation');await page.locator('#automation').waitFor({state:'visible'});await page.locator('.automation-row-name').first().waitFor();await page.screenshot({path:join(screenshots,label+'-automation.png')});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Automation page overflow');
   assert.deepEqual(errors,[]);await context.close();console.log(label,'PASS: reporting counts, dates, CSV download, keyboard disclosure, auth, and Marketing/Automation smoke');
  }

@@ -1,3 +1,6 @@
+import {statistics} from './marketing-stats.mjs';
+import {folders,organise} from './marketing-library.mjs';
+import {migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
 import {migratePreferences,preferences,setPreferences} from './communication-policy.mjs';
 import {migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
@@ -66,6 +69,7 @@ const email = conversationMail(db, gmail);
 migrateBillingNotifications(db);
 migrateOutbox(db);
 migrateCrmAutomation(db);
+migrateCampaigns(db);
 migratePreferences(db);
 migrateGraphs(db);
 const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:graphHandlers(crmEventHandlers)});
@@ -87,10 +91,10 @@ let notificationTickRunning=false;
 async function notificationTick() { if (notificationTickRunning) return; notificationTickRunning=true; try { await runNotifications(db,notificationOptions); } catch (error) { console.error('Notification worker failed:',error.code || error.name); } finally { notificationTickRunning=false; } }
 if (!demo) setInterval(notificationTick,30000).unref();
 // Separate gate: non-billing external delivery requires approved mailbox and individual job approval.
-const crmAutomationOptions={enabled:!demo&&process.env.CRM_AUTOMATION_EMAIL==='1',approvedMailbox:process.env.CRM_AUTOMATION_MAILBOX||'',mail:email,mailbox:()=>gmail.mailbox(),verifyBooking:verifyNotificationBooking};
+const crmAutomationOptions={campaignEnabled:!demo&&process.env.CRM_CAMPAIGN_EMAIL==='1',enabled:!demo&&process.env.CRM_AUTOMATION_EMAIL==='1',approvedMailbox:process.env.CRM_AUTOMATION_MAILBOX||'',mail:email,mailbox:()=>gmail.mailbox(),verifyBooking:verifyNotificationBooking};
 let crmAutomationRunning=false;
-async function crmAutomationTick(){if(crmAutomationRunning)return;crmAutomationRunning=true;try{await runCrmAutomation(db,crmAutomationOptions)}catch{console.warn('CRM automation worker failed; will retry')}finally{crmAutomationRunning=false}}
-if(!demo)setInterval(crmAutomationTick,30000).unref();
+async function crmAutomationTick(){if(crmAutomationRunning)return;crmAutomationRunning=true;try{try{runCampaigns(db)}catch{console.warn('Campaign scheduling unavailable')}await runCrmAutomation(db,crmAutomationOptions)}catch{console.warn('CRM automation worker failed; will retry')}finally{crmAutomationRunning=false}}
+setInterval(crmAutomationTick,demo?2000:30000).unref();
 
 const bookings = bookingService(db, google, { demo });
 const getSchedule = () => setting(db, 'schedule', { ...defaultSchedule, enabled: demo });
@@ -210,12 +214,17 @@ const server = createServer(async (request, response) => {
       if(path==='/billing-return')return staticFile(response,'billing-return.html','text/html; charset=utf-8');
       if(path==='/admin/api/billing/status')return json(response,await billing.status());
       if(path==='/admin/api/billing/notifications')return json(response,billingNotices.status());
-      if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db),variables});
+      if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db,url.searchParams.get('archived')==='1'),folders:folders(db),variables});
+      if(path==='/admin/api/marketing/statistics'){
+        try{return json(response,statistics(db,Object.fromEntries(url.searchParams)))}
+        catch(e){throw new BookingError(400,e.code?'Statistics unavailable':e.message)}
+      }
+      if(path==='/admin/api/marketing/campaigns')return json(response,campaigns(db));
       if(path==='/admin/api/marketing/template-history'){try{return json(response,templateHistory(db,url.searchParams.get('id')))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/automation/graphs')return json(response,graphWorkspace(db,url.searchParams.get('id')));
       if(path==='/admin/api/automation/definitions'){
-        const data=definitions(db,triggerDefinitions);return json(response,{...data,triggers:[...data.triggers,...crmTriggers.map(id=>({id,label:({'contact.created':'New contact created','opportunity.created':'New enquiry / opportunity','opportunity.stage_changed':'Opportunity stage changed','appointment.booked':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.cancelled':'Appointment cancelled'})[id],name:id}))],jobs:crmAutomationHistory(db),alerts:crmAutomationAlerts(db).failedJobCount,deliveryEnabled:crmAutomationOptions.enabled});
+        const data=definitions(db,triggerDefinitions);return json(response,{...data,triggers:[...data.triggers,...crmTriggers.map(id=>({id,label:({'contact.created':'New contact created','opportunity.created':'New enquiry / opportunity','opportunity.stage_changed':'Opportunity stage changed','appointment.booked':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.cancelled':'Appointment cancelled'})[id],name:id}))],jobs:crmAutomationHistory(db),alerts:crmAutomationAlerts(db).failedJobCount,campaignEnabled:crmAutomationOptions.campaignEnabled,deliveryEnabled:crmAutomationOptions.enabled});
       }
       if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
       if(path==='/admin/api/automation/events')return json(response,eventHistory(db,url.searchParams.get('id')));
@@ -240,7 +249,7 @@ const server = createServer(async (request, response) => {
       if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
-      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/marketing-stats.js','/marketing-campaigns.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 
       if (path === '/admin/google/connect') return redirect(response, google.startAuthorization());
       if (path === '/admin/gmail/connect') return redirect(response, gmail.startAuthorization());
@@ -341,11 +350,18 @@ const server = createServer(async (request, response) => {
          if(path.endsWith('/crm-duplicate'))return json(response,duplicateCrmWorkflow(db,payload.id));
          if(path.endsWith('/crm-test'))return json(response,testCrmWorkflow(db,payload.id,payload.syntheticStage));
          if(path.endsWith('/crm-approve')){
+          if(!demo&&!crmAutomationOptions.campaignEnabled&&db.prepare("SELECT 1 FROM crm_automation_jobs WHERE id=? AND trigger='marketing.step'").get(payload.id))throw Error('Campaign delivery is disabled');
           if(!demo&&!crmAutomationOptions.enabled)throw Error('CRM email delivery is disabled');
           return json(response,approveCrmJob(db,payload));
          }
         }catch(e){throw new BookingError(400,e.message)}
         throw new BookingError(404,'Unknown CRM automation action.');
+      }
+      if(['/admin/api/marketing/library','/admin/api/marketing/campaigns'].includes(path)){
+        if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
+        const payload=await input(request,512000);
+        try{return json(response,path.endsWith('/library')?organise(db,payload):campaignAction(db,payload))}
+        catch(e){throw new BookingError(400,e.code?'Check your selection and refresh before retrying':e.message)}
       }
       if(['/admin/api/marketing/templates','/admin/api/marketing/duplicate','/admin/api/marketing/test','/admin/api/automation/workflows','/admin/api/automation/definitions','/admin/api/automation/action'].includes(path)){
         if(!request.headers.origin)throw new BookingError(403,'Open the CRM to change marketing and automation settings.');
@@ -404,6 +420,7 @@ const server = createServer(async (request, response) => {
       }
 
       if(path==='/admin/api/growth/campaigns'||path==='/admin/api/growth/permission'){
+      if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
       const payload=await input(request);
       try{
         if(path.endsWith('/permission')){recordMarketingPermission(db,payload.contactId,payload.permitted,payload.evidence);return json(response,{ok:true});}

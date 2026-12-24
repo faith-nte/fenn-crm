@@ -18,7 +18,15 @@ test('Marketing, automation and billing draft APIs preserve auth, CSRF and disab
  let ready=false;for(let n=0;n<40;n++){try{ready=(await fetch(origin+'/health')).ok;if(ready)break}catch{}await delay(100)}assert(ready);
  const get=(path,headers={Authorization:auth})=>fetch(origin+path,{headers});
  const post=(path,body,headers={Authorization:auth,Origin:origin})=>fetch(origin+'/admin/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
- for(const path of ['/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history','/admin/api/automation/definitions']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
+ for(const segment of ['marketing/library','marketing/campaigns','growth/permission']){
+  assert.equal((await post(segment,{},{})).status,401);
+  assert.equal((await post(segment,{},{Authorization:auth})).status,403);
+  assert.equal((await post(segment,{},{Authorization:auth,Origin:'https://other.invalid'})).status,403);
+ }
+ assert.equal((await post('marketing/library',{operation:'createFolder',name:'Newsletter'})).status,200);
+ assert.equal((await (await get('/admin/api/marketing/templates')).json()).folders[0].name,'Newsletter');
+ assert.equal((await get('/admin/api/marketing/statistics?from=invalid&to=invalid')).status,400);
+ for(const path of ['/admin/api/marketing/campaigns','/admin/api/marketing/statistics','/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history','/admin/api/automation/definitions']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
  const html=await (await get('/admin/marketing')).text();assert.match(html,/id="marketing-link"/);assert.match(html,/id="automation-link"/);assert.match(html,/id="marketing-templates"/);assert.match(html,/id="billing-template"/);
  const data={name:'QA invoice',kind:'transactional',subject:'Invoice {{reference}}',body:'Pay {{payment_link}}'};
  assert.equal((await post('marketing/templates',data,{})).status,401);
