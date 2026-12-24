@@ -39,7 +39,7 @@ jobs:
       - name: Confirm current main and request verified release
         env:
           GH_TOKEN: ${{ github.token }}
-          HOST: ${{ vars.LIGHTSAIL_HOST }}
+          HOST: ${{ secrets.LIGHTSAIL_HOST || vars.LIGHTSAIL_HOST }}
           PIN: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
           KEY: ${{ secrets.LIGHTSAIL_DEPLOY_KEY }}
         run: |
