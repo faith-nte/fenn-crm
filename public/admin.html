@@ -157,6 +157,15 @@
 </section>
 <section id="automation" hidden>
  <div id="graph-workspace"></div>
+ <details class="card" id="webcare-history">
+  <summary>Webcare Reminder · schedule and execution history</summary>
+  <button type="button" id="webcare-refresh">Refresh</button>
+  <p id="webcare-status" role="status"></p>
+  <div class="table-wrap">
+   <table><caption>Subscriptions · UK time</caption><thead><tr><th>Subscription</th><th>Last success</th><th>Cycle due</th><th>Status</th></tr></thead><tbody id="webcare-cycles"></tbody></table>
+   <table><caption>Latest 100 events · UK time</caption><thead><tr><th>When</th><th>Subscription</th><th>Cycle due</th><th>Result</th></tr></thead><tbody id="webcare-events"></tbody></table>
+  </div>
+ </details>
  <details class="card" id="legacy-automation"><summary>Existing automations &amp; email approvals</summary>
  <div class="section-heading"><div><h1>Automation</h1><p class="muted">Manage native event-driven automations.</p></div><button type="button" class="primary" id="automation-new">Create Automation</button></div>
  <section class="card automation-panel" aria-labelledby="automation-list-title">

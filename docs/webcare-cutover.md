@@ -1,0 +1,17 @@
+# Webcare Reminder handover
+
+This release is off by default. It does not change GHL, Stripe billing or the renewal reminder switch.
+
+## Source and policy
+
+GHL Quick compose uses subject Webcare Reminder, sender {{location.name}} and {{location.email}}, first name and month name. The published workflow runs on a Webcare payment or addition of the webcare tag, waits ten days in a daily 09:00–19:00 window, emails once and adds a task. The task and the old BCC are excluded. The SMTP version in webcare.mjs keeps the wording and exposes the strategy link as plain text. Its promotional CTA requires the existing CRM marketing permission check. Do not infer permission from a payment, tag or open. The owner chose a fixed 30-day cadence for the replacement.
+
+## Approved release and staging
+
+1. Merge after review and passing CI. Back up the database and settings. Deploy the approved revision with all Webcare switches off. Check health, Automation history and unrelated outbound switches.
+2. Reconcile the live Stripe account and product IDs with GHL contacts and unique CRM email matches. Check imported and managed mappings, opt-outs, suppressions, consent evidence and the strategy link. Require working read access to account, paginated subscriptions, individual subscriptions and customers. Keep identifiers and the seed map outside Git.
+3. Configure CRM_WEBCARE_ACCOUNT, CRM_WEBCARE_PRODUCT, CRM_WEBCARE_HANDOVER (agreed future UTC ISO instant) and CRM_WEBCARE_SEEDS as JSON keyed by subscription ID. Each existing entry needs contact (CRM ID), last (confirmed send ISO) and next (approved ISO). Carry over any queued slot exactly. Never use renewal dates. An unknown existing subscriber is held for investigation. Future subscriptions start one cycle after Stripe creation, moved to the next UK daytime window if needed.
+4. Set CRM_WEBCARE_STAGE=1 and leave CRM_WEBCARE_EMAIL and CRM_WEBCARE_GHL_STOPPED off. Staging binds the account, product and instant on disk. It reads Stripe and writes only local schedules and history. A changed boundary is rejected. Verify Automation → Webcare Reminder against the source before cutover. If dates change, stop and review the bound state before proceeding. Do not reset the database.
+5. Obtain explicit owner approval for the content, schedule and handover. Stop only the equivalent GHL workflow and confirm no queued, in-flight or delayed send remains, including the transferred slot. Keep proof of last deliveries. If uncertain, keep CRM off. Recheck Stripe, preferences and owner-tested SMTP with audit BCC. Set CRM_WEBCARE_GHL_STOPPED=1 and CRM_WEBCARE_EMAIL=1 only with that evidence. These flags attest human checks, they do not control GHL. No send is allowed before the boundary.
+6. Observe the first due slot in CRM history and Brevo. SMTP accepted is not proof of inbox delivery. Scan interval is 15 minutes and due work is polled every 30 seconds. Only explicit non-submission retries automatically, up to three attempts five minutes apart. Inspect review states manually. Late work outside 30 minutes is skipped. A missed slot while staged and paused is never replayed. Cancellation, product mismatch and non-active status stop the cycle. Review stopped records before any resumption.
+7. To roll back, turn CRM_WEBCARE_EMAIL off, confirm the worker is stopped and reconcile SMTP reservations against Brevo. Keep the database and audit history. Restore only future GHL slots that have no corresponding delivery or uncertain reservation. Do not re-tag, replay payments or run both systems.

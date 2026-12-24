@@ -17,6 +17,8 @@ test('native workflow API requires authentication and origin; export, draft life
  const base=origin+'/admin/api/automation/';
  const get=(path,headers={Authorization:auth})=>fetch(base+path,{headers});
  const post=(path,body,headers={Authorization:auth,Origin:origin})=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ assert.equal((await get('webcare',{})).status,401);
+ assert.deepEqual(await (await get('webcare')).json(),{enabled:false,cycles:[],events:[]});
  for(const path of ['crm-workflows','crm-jobs','crm-alerts','crm-job-review'])assert.equal((await get(path,{})).status,401);
  const input={name:'QA stage',trigger:'opportunity.stage_changed',stage:'won',action:'review',timing:'immediate',status:'active'};
  assert.equal((await post('crm-workflows',input,{})).status,401);

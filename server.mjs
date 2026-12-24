@@ -1,3 +1,4 @@
+import {webcare} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
 import {markConversationRead} from './conversations.mjs';
@@ -77,6 +78,12 @@ migrateCampaigns(db);
 migratePreferences(db);
 migrateGraphs(db);
 migrateContacts(db);
+const care=webcare(db,{config:billingConfig,mail:smtp,env:demo?{}:process.env});
+if(!demo){
+  const tickCare=()=>care.tick().catch(()=>console.warn('Webcare verification failed. Check Stripe and handover configuration.'));
+  tickCare();
+  setInterval(tickCare,30000).unref();
+}
 const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:graphHandlers(crmEventHandlers)});
 function processEvents(){
   try { events.drain(); reconcileGraphFailures(db); } catch { console.warn('Native outbox unavailable. Check database health.'); }
@@ -257,6 +264,7 @@ const server = createServer(async (request, response) => {
         const data=definitions(db,triggerDefinitions);return json(response,{...data,triggers:[...data.triggers,...crmTriggers.map(id=>({id,label:({'contact.created':'New contact created','opportunity.created':'New enquiry / opportunity','opportunity.stage_changed':'Opportunity stage changed','appointment.booked':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.cancelled':'Appointment cancelled'})[id],name:id}))],jobs:crmAutomationHistory(db),alerts:crmAutomationAlerts(db).failedJobCount,campaignEnabled:crmAutomationOptions.campaignEnabled,deliveryEnabled:automationDeliveryReady()});
       }
       if(path==='/admin/api/automation/workflows')return json(response,workflows(db));
+      if(path==='/admin/api/automation/webcare')return json(response,care.history());
       if(path==='/admin/api/automation/events')return json(response,eventHistory(db,url.searchParams.get('id')));
       if(path==='/admin/api/automation/dead-letters')return json(response,deadLetters(db,Number(url.searchParams.get('after'))||0));
       if(path==='/admin/api/automation/crm-workflows')return json(response,{workflows:listCrmWorkflows(db),triggers:crmTriggers,deliveryEnabled:automationDeliveryReady()});
