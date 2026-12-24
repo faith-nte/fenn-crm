@@ -42,3 +42,7 @@ CRM_DEMO=1 CRM_DATA_DIR="$(mktemp -d)" CRM_PORT=4311 npm start
 ```
 
 The test booking route is `http://localhost:4311/book/freedom-15-website`. Run `npm test` for the local import, availability, concurrency and retry tests.
+
+## Release operations
+
+Follow the [release and recovery runbook](docs/release.md) and [reconciliation report](docs/reconciliation.md) before any rollout.

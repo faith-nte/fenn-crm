@@ -26,3 +26,5 @@ jobs:
           baseline=$(mktemp -d)
           git archive 03a7dd9c28b86d0f1fdf267348b666e2c13e634d | tar -x -C "$baseline"
           env -i PATH="$PATH" HOME="$RUNNER_TEMP" FENN_TEST_BASELINE="$baseline" node --test --experimental-test-isolation=none
+      - name: Rehearse application rollback with stubbed service hooks
+        run: bash ops/test-release
