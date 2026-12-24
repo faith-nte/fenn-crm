@@ -1,3 +1,4 @@
+import {canonicalTag,tagsEqual,contactArchived} from './contact-management.mjs';
 import {moveOpportunityInTransaction} from './growth.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {atomic} from './store.mjs';
@@ -9,7 +10,7 @@ const txt=(v,n)=>typeof v==='string'&&v.trim()&&v.trim().length<=n?v.trim():fail
 const minute=60000, stages=['new','qualified','consultation','proposal','won','lost'];
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const labels={
- 'email.received':'Incoming email (linked Gmail threads)','customer.replied':'Customer reply (linked Gmail threads)','contact.created':'Contact created','contact.updated':'Contact updated','contact.tags_changed':'Tags changed','contact.dnd_changed':'DND changed',
+ 'email.received':'Incoming email (linked Gmail threads)','customer.replied':'Customer reply (linked Gmail threads)','contact.created':'Contact created','contact.updated':'Contact updated','contact.tags_changed':'Tags changed','contact.tag_added':'Tag added','contact.tag_removed':'Tag removed','contact.dnd_changed':'DND changed',
  'appointment.confirmed':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.released':'Appointment cancelled',
  'opportunity.created':'Opportunity created','opportunity.stage_changed':'Opportunity stage changed',
  'invoice.created':'Invoice draft created','invoice.opened':'Invoice opened','invoice.closed':'Invoice closed','payment.succeeded':'Payment successful',
@@ -148,7 +149,7 @@ export function graphWorkspace(db,id){
 function resolve(db,event){
  if(event.eventType.startsWith('contact.')||['email.received','customer.replied'].includes(event.eventType)){
  const c=db.prepare('SELECT id,source_id FROM contacts WHERE id=?').get(event.recordId);
- return c&&!(event.eventType==='contact.created'&&c.source_id!==null)?c.id:null;
+ return c&&!contactArchived(db,c.id)&&!(event.eventType==='contact.created'&&c.source_id!==null)?c.id:null;
  }
  if(event.eventType.startsWith('appointment.')){
  const b=db.prepare('SELECT * FROM bookings WHERE id=?').get(event.recordId);
@@ -165,6 +166,7 @@ function queue(db,id,at,due=at){
  db.prepare('UPDATE native_outbox SET next_at=? WHERE id=?').run(due,eventId);
 }
 function sourceStillValid(db,e,at){
+ if(contactArchived(db,e.contact_id))return false;
  const r=db.prepare('SELECT * FROM native_outbox WHERE id=?').get(e.event_id);
  if(!r)return false;
  if(r.type.startsWith('appointment.')){const b=db.prepare('SELECT * FROM bookings WHERE id=?').get(r.record_id);return !!b&&b.contact_id===e.contact_id&&b.state===(r.type==='appointment.released'?'released':'confirmed')&&(r.type==='appointment.released'||b.starts>at)&&!db.prepare("SELECT 1 FROM native_outbox WHERE record_id=? AND source='bookings' AND rowid>(SELECT rowid FROM native_outbox WHERE id=?) AND type IN('appointment.released','appointment.rescheduled','appointment.confirmed')").get(r.record_id,r.id)}
@@ -219,10 +221,10 @@ function step(db,event,_job,at){
  if(a.type==='remove_from_workflow'){stop(db,e,'cancelled','Removed by workflow',at);return}
  if(a.type==='wait'){log(db,e,'waiting','Delay scheduled',at);advance(db,e,e.cursor+1,at,at+a.minutes*minute);return}
  const tags=JSON.parse(c.tags);if(!Array.isArray(tags))fail('Invalid contact tags');
- if(a.type==='condition'){const yes=tags.includes(a.value);log(db,e,'condition',yes?'Matched':'Not matched',at);advance(db,e,yes?e.cursor+1:a.ifFalse,at);return}
+ if(a.type==='condition'){const yes=tags.some(t=>tagsEqual(db,t,a.value));log(db,e,'condition',yes?'Matched':'Not matched',at);advance(db,e,yes?e.cursor+1:a.ifFalse,at);return}
  db.prepare('INSERT INTO workflow_mutation_guard VALUES(1)').run();
  try{
- if(a.type==='add_tag'||a.type==='remove_tag'){const next=a.type==='add_tag'?[...new Set([...tags,a.value])]:tags.filter(t=>t!==a.value);if(JSON.stringify(tags)!==JSON.stringify(next))db.prepare('UPDATE contacts SET tags=? WHERE id=?').run(JSON.stringify(next),c.id)}
+ if(a.type==='add_tag'||a.type==='remove_tag'){const next=a.type==='add_tag'?(tags.some(t=>tagsEqual(db,t,a.value))?tags:[...tags,canonicalTag(db,a.value)]):tags.filter(t=>!tagsEqual(db,t,a.value));if(JSON.stringify(tags)!==JSON.stringify(next))db.prepare('UPDATE contacts SET tags=? WHERE id=?').run(JSON.stringify(next),c.id)}
  else if(a.type==='update_contact')db.prepare('UPDATE contacts SET name=? WHERE id=?').run(a.value,c.id);
  else if(a.type==='move_stage'){const r=db.prepare('SELECT record_id FROM native_outbox WHERE id=?').get(e.event_id);const o=db.prepare('SELECT id,version FROM opportunities WHERE id=? AND contact_id=?').get(r.record_id,c.id);if(!o)fail('Opportunity unavailable');moveOpportunityInTransaction(db,{id:o.id,expectedVersion:o.version,stage:a.stage},at)}
  else if(a.type==='enable_dnd'){const p=preferences(db,c.id);setPreferences(db,c.id,{...p,[a.channel]:true},'workflow',at)}

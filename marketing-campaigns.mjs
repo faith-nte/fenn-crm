@@ -1,3 +1,4 @@
+import {tagsEqual} from './contact-management.mjs';
 import {communicationAllowed} from './communication-policy.mjs';
 // Campaigns select audiences and reserve ordered native actions. Only the
 // existing CRM automation processor can approve or deliver a reserved action.
@@ -41,16 +42,18 @@ export function migrateCampaigns(db){
 }
 
 function contacts(db){
-  return db.prepare(`SELECT c.id,c.name,c.email,c.tags,c.archive,p.permitted,
+  const archiveColumn=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_details'").get()?"(SELECT archived_at FROM contact_details WHERE contact_id=c.id)":'NULL';
+  return db.prepare(`SELECT c.id,c.name,c.email,c.tags,c.archive,p.permitted,${archiveColumn} AS archivedAt,
     (SELECT group_concat(DISTINCT stage) FROM opportunities WHERE contact_id=c.id) AS stages
     FROM contacts c LEFT JOIN marketing_permissions p ON p.contact_id=c.id ORDER BY c.id`).all();
 }
-function matches(c,l){
+function matches(db,c,l){
+  if(c.archivedAt)return false;
   if(l.stage && !String(c.stages??'').split(',').includes(l.stage))return false;
   if(l.search && ![c.name,c.email].some(s=>lower(s).includes(lower(l.search))))return false;
   if(!l.tag)return true;
   const tags=parsed(c.tags,[]);
-  return Array.isArray(tags)&&tags.some(x=>lower(x)===lower(l.tag));
+  return Array.isArray(tags)&&tags.some(x=>tagsEqual(db,x,l.tag));
 }
 function selection(db,input){
   const audience={};
@@ -68,6 +71,7 @@ function selection(db,input){
 function decision(db,c,addressCount,excluded){
   const email=lower(c.email);
   if(excluded)return 'excluded';
+  if(c.archivedAt)return 'archived';
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return 'invalid-email';
   if(addressCount!==1)return 'ambiguous-address';
   const flags=c.archive?parsed(c.archive,null):{};
@@ -84,8 +88,8 @@ function preview(db,a,rows=contacts(db)){
   for(const c of rows){
     const address=lower(c.email);
     counts.set(address,1+(counts.get(address)||0));
-    if(includeLists.some(l=>matches(c,l)))included.add(c.id);
-    if(excludeLists.some(l=>matches(c,l)))excluded.add(c.id);
+    if(includeLists.some(l=>matches(db,c,l)))included.add(c.id);
+    if(excludeLists.some(l=>matches(db,c,l)))excluded.add(c.id);
   }
   const result={eligible:[],excluded:[]};
   for(const c of rows)if(included.has(c.id)){
@@ -129,10 +133,13 @@ function workflows(db){
     LEFT JOIN accepted a ON j.state='sent' AND j.job_key=a.job_key
   WHERE COALESCE(d.crm_action,d.action)='send_email' AND d.trigger NOT IN ('marketing.step','workflow.graph') GROUP BY d.id`).all();
 }
+export function smartLists(db,people=contacts(db)){
+  return db.prepare('SELECT * FROM marketing_lists ORDER BY name COLLATE NOCASE').all()
+    .map(l=>({...l,count:people.filter(c=>matches(db,c,l)).length}));
+}
 export function campaigns(db){
   const people=contacts(db);
-  const lists=db.prepare('SELECT * FROM marketing_lists ORDER BY name COLLATE NOCASE').all()
-    .map(l=>({...l,count:people.filter(c=>matches(c,l)).length}));
+  const lists=smartLists(db,people);
   const rows=db.prepare(base+' ORDER BY d.created_at DESC').all().map(row=>{
     const c=hydrate(db,row);
     const sent=db.prepare('SELECT count(*) AS n FROM marketing_sends WHERE campaign_id=?').get(c.id).n;
@@ -143,7 +150,7 @@ export function campaigns(db){
     });
     return {...c,steps,recipients,sent};
   });
-  return {campaigns:[...rows,...workflows(db)],lists,contacts:people.map(({id,name,email})=>({id,name,email})),
+  return {campaigns:[...rows,...workflows(db)],lists,contacts:people.filter(c=>!c.archivedAt).map(({id,name,email})=>({id,name,email})),
     templates:db.prepare(`SELECT t.id,t.name,t.folder_id,f.name AS folderName FROM marketing_templates t
       LEFT JOIN marketing_folders f ON f.id=t.folder_id WHERE t.archived=0 AND t.kind='marketing' ORDER BY t.name`).all()};
 }
@@ -292,8 +299,8 @@ function eligible(db,c,x){
   const count=db.prepare('SELECT count(*) n FROM contacts WHERE lower(trim(email))=?').get(lower(person.email)).n;
   if(decision(db,person,count,c.excludeIds.includes(person.id)))return null;
   const lists=new Map(db.prepare('SELECT * FROM marketing_lists').all().map(l=>[l.id,l]));
-  if(c.excludeListIds.some(id=>!lists.has(id)||matches(person,lists.get(id))))return null;
-  if(!c.contactIds.includes(person.id)&&!c.listIds.some(id=>lists.has(id)&&matches(person,lists.get(id))))return null;
+  if(c.excludeListIds.some(id=>!lists.has(id)||matches(db,person,lists.get(id))))return null;
+  if(!c.contactIds.includes(person.id)&&!c.listIds.some(id=>lists.has(id)&&matches(db,person,lists.get(id))))return null;
   return person;
 }
 export function campaignEligible(db,j){

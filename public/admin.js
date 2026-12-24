@@ -1,3 +1,4 @@
+import {mountContacts} from './contact-workspace.js';
 import {mountGraphWorkspace,mountPreferences} from './workflow-builder.js';
 const el = (id) => document.getElementById(id);
 const page = {
@@ -31,111 +32,7 @@ function textFromValue(value) {
   return html.body.textContent.trim();
 }
 
-async function showContact(row) {
-  const dialog = el('contact-dialog');
-  dialog.dataset.contact = row.id;
-  const conversations = el('contact-conversations');
-  conversations.hidden = true;
-  el('contact-name').textContent = row.name;
-  el('contact-company').textContent = row.email || row.phone;
-  for (const id of ['contact-notes','contact-tasks']) el(id).replaceChildren();
-  status('contact-detail-status', 'Loading contact history…');
-  dialog.showModal();
-  try {
-    el('contact-preferences').replaceChildren();
-    const detail = await api('contacts/' + row.id);
-    if (dialog.dataset.contact !== row.id) return;
-    mountPreferences(el('contact-preferences'),api,row.id,detail.preferences);
-    if (detail.conversations) {
-      conversations.href = '/admin/conversations?' + new URLSearchParams({ contact:row.id });
-      conversations.textContent = `View conversations (${detail.conversations})`;
-      conversations.hidden = false;
-    }
-    for (const [id, items, empty] of [
-      ['contact-notes',detail.notes,'No imported notes.'], ['contact-tasks',detail.tasks,'No imported tasks.'],
-    ]) {
-      const list = el(id);
-      for (const value of items) {
-        const li = document.createElement('li');
-        li.textContent = textFromValue(value.body || value.title || value.note);
-        if (li.textContent) list.append(li);
-      }
-      if (!list.children.length) {
-        const li = document.createElement('li');
-        li.textContent = empty;
-        list.append(li);
-      }
-    }
-    if (detail.company) el('contact-company').textContent = [detail.company,row.email].filter(Boolean).join(' · ');
-    status('contact-detail-status', detail.dnd ? 'Do not disturb is enabled for this contact.' : '');
-  } catch (error) {
-    if (dialog.dataset.contact === row.id) status('contact-detail-status', error.message, true);
-  }
-}
-
-async function contactsPage() {
-  const search = el('contact-search');
-  const body = el('contact-rows');
-  let offset = 0;
-  let generation = 0;
-  let debounce;
-  async function load() {
-    const thisRun = ++generation;
-    try {
-      const found = await api('contacts?' + new URLSearchParams({ q:search.value, offset }));
-      if (thisRun !== generation) return;
-      el('contact-total').textContent = found.total + (found.total === 1 ? ' contact' : ' contacts');
-      el('page-label').textContent = found.total ? `${found.offset + 1}–${found.offset + found.contacts.length} of ${found.total}` : 'No matching contacts';
-      el('page-previous').disabled = offset <= 0;
-      el('page-next').disabled = offset + found.contacts.length >= found.total;
-      body.replaceChildren();
-      for (const contact of found.contacts) {
-        const tr = document.createElement('tr');
-        const name = cell('');
-        const show = document.createElement('button');
-        show.type = 'button';
-        show.className = 'text-button contact-name';
-        show.textContent = contact.name;
-        show.onclick = () => showContact(contact);
-        name.append(show);
-        tr.append(name,cell(contact.email || '—'),cell(contact.phone || '—'),cell(contact.tags.join(', ') || '—'));
-        body.append(tr);
-      }
-    } catch (error) { status('import-status',error.message,true); }
-  }
-  search.oninput = () => { offset = 0; generation++; clearTimeout(debounce); debounce = setTimeout(load,200); };
-  el('page-previous').onclick = () => { offset = Math.max(0,offset - 50); load(); };
-  el('page-next').onclick = () => { offset += 50; load(); };
-
-  async function runImport(action) {
-    for (const id of ['import-file','import-archive']) el(id).disabled = true;
-    status('import-status','Importing contacts…');
-    try {
-      const result = await action();
-      offset = 0;
-      search.value = '';
-      await load();
-      status('import-status',`Imported ${result.total} contacts. ${result.added} added and ${result.updated} updated.`);
-    } catch (error) { status('import-status',error.message,true); }
-    finally { for (const id of ['import-file','import-archive']) el(id).disabled = false; }
-  }
-  el('import-archive').onclick = () => runImport(() => api('import-archive',{}));
-  const file = el('contact-file');
-  el('import-file').onclick = () => file.click();
-  file.onchange = () => {
-    const selected = file.files[0];
-    file.value = '';
-    if (!selected) return;
-    runImport(async () => {
-      if (selected.size > 8_000_000) throw new Error('Choose a JSON file no larger than 8 MB.');
-      let data;
-      try { data = JSON.parse(await selected.text()); }
-      catch { throw new Error('Choose a valid HighLevel contacts JSON file.'); }
-      return api('import',data);
-    });
-  };
-  await load();
-}
+async function contactsPage(){await mountContacts(el('contact-management-root'),api)}
 
 async function calendarPage() {
   const settings = await api('settings');
@@ -454,8 +351,8 @@ async function conversationsPage() {
     if (thread.id === selected) link.setAttribute('aria-current', 'true');
     const name = document.createElement('strong');
     name.textContent = thread.name;
-    const summary = document.createElement('span');
-    summary.textContent = thread.subject || labelForChannel(thread.channel);
+    const summary = document.createElement('span');summary.className='thread-summary';
+    summary.textContent = (thread.unread?'● '+thread.unread+' unread · ':'')+(thread.subject || labelForChannel(thread.channel));
     const time = document.createElement('time');
     time.dateTime = new Date(thread.sentAt).toISOString();
     time.textContent = messageDate.format(thread.sentAt);
@@ -501,9 +398,11 @@ async function conversationsPage() {
       el('profile-phone').textContent = thread.contact.phone || 'Not recorded';
       if(initial) void loadProfileContext(thread.contact);
       const scrollOffset = scroll.scrollHeight - scroll.scrollTop;
-      const reply = email && selectedContact.email ? (message) => email.open(selectedContact, selected, message) : null;
+      const reply = email && selectedContact.email && thread.emailAllowed ? (message) => email.open(selectedContact, selected, message) : null;
       messages.prepend(...thread.messages.map((message) => renderMessage(message, reply)));
-      compose.hidden = refresh.hidden = !reply;
+      if(initial&&thread.messages.length){const newest=thread.messages.at(-1);await api('conversation-read',{conversationId:selected,messageId:newest.id});const selectedLink=el('conversation-inbox').querySelector('a[aria-current=true]');if(selectedLink){const d=selectedLink.querySelector('.thread-summary');if(d)d.textContent=d.textContent.replace(/^● [0-9]+ unread · /,'')}}
+      compose.hidden = !reply;
+      refresh.hidden = !email;
       nextOffset = thread.nextOffset;
       older.hidden = nextOffset === null;
       status('thread-status', messages.children.length ? '' : 'No messages in this conversation.');
@@ -607,9 +506,11 @@ async function loadProfileContext(contact) {
  const d=await api('contacts/'+encodeURIComponent(contact.id));
  history.textContent=(Number.isFinite(d.conversations)?d.conversations:'Unknown')+' conversations';
  activity.textContent=(Array.isArray(d.notes)?d.notes.length:0)+' notes · '+(Array.isArray(d.tasks)?d.tasks.length:0)+' tasks';
- if(d.dnd) activity.textContent+=' · Do not disturb';
- } catch {history.textContent='Unavailable';activity.textContent='Unavailable'}
- try {const d=await api('contacts?'+new URLSearchParams({q:contact.email||contact.phone||contact.name||'',offset:0}));const row=d.contacts.find(c=>c.id===contact.id);tags.replaceChildren();if(!row)tags.textContent='Unavailable';else if(!row.tags?.length)tags.textContent='No tags';else for(const t of row.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}}catch{tags.textContent='Unavailable'}
+ if(d.dnd||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
+ tags.replaceChildren();
+ if(!d.tags.length)tags.textContent='No tags';
+ for(const t of d.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}
+ } catch {history.textContent='Unavailable';activity.textContent='Unavailable';tags.textContent='Unavailable'}
 }
 
 async function dashboardPage() {
@@ -681,7 +582,7 @@ try {
   else await contactsPage();
 } catch (error) {
   status({
-    calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status', marketing:'marketing-status', automation:'automation-status', pipeline:'pipeline-status', dashboard:'health-queue',
+    calendar:'schedule-status', conversations:'conversation-status', contacts:'contact-management-root', payments:'subscription-status', marketing:'marketing-status', automation:'automation-status', pipeline:'pipeline-status', dashboard:'health-queue',
   }[page], error.message, true);
 }
 

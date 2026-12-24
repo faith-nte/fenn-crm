@@ -149,7 +149,24 @@ export function importContacts(db, source, { includeHistory = false, expectedLoc
       const candidates = prior ? [] : byEmail.all(r.email);
       const id = prior?.id ?? (candidates.length === 1 ? candidates[0].id : null);
       const original = { ...(prior?.archive ? JSON.parse(prior.archive) : {}), ...r.original };
-      const values = [r.sourceId, r.name, r.email, r.phone, JSON.stringify(r.tags), JSON.stringify(original)];
+      // Once the owner has managed a contact in CRM, a repeat legacy import
+      // must not silently overwrite its identity, tags or billing mapping.
+      const managed = id && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_details'").get();
+      let identity = [r.name,r.email,r.phone], tags = r.tags;
+      if(managed){
+        const existing=db.prepare('SELECT name,email,phone,tags FROM contacts WHERE id=?').get(id);
+        const details=db.prepare('SELECT first_name,last_name,archived_at FROM contact_details WHERE contact_id=?').get(id);
+        const edited=details?.first_name!=null||details?.last_name!=null||details?.archived_at!=null;
+        const hasTable=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+        const pinned=(hasTable('stripe_billing_customers')&&db.prepare('SELECT 1 FROM stripe_billing_customers WHERE contact_id=?').get(id))||
+          (hasTable('stripe_billing_records')&&db.prepare('SELECT 1 FROM stripe_billing_records WHERE contact_id=?').get(id))||
+          db.prepare("SELECT 1 FROM payment_subscriptions WHERE provider='stripe' AND contact_id=?").get(id);
+        if(edited)identity=[existing.name,existing.email,existing.phone];
+        else if(pinned)identity[1]=existing.email;
+        // CRM tags take precedence over an old export after management.
+        if(db.prepare("SELECT 1 FROM contact_profile_audit WHERE contact_id=? AND operation IN ('tag_assign','tag_remove')").get(id)) tags=JSON.parse(existing.tags);
+      }
+      const values = [r.sourceId, ...identity, JSON.stringify(tags), JSON.stringify(original)];
       if (id) update.run(...values, id);
       else {
         insert.run(randomUUID(), ...values);
