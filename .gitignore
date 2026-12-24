@@ -42,3 +42,19 @@ admin-password
 .npmrc
 .envrc
 coverage/
+
+# Host configuration and SSH identities
+*.env
+*.env.*
+id_rsa
+id_ed25519
+id_ecdsa
+*.ppk
+*.jks
+*.keystore
+*.sql.*
+*.tgz
+*.7z
+*.tsv
+*.ndjson
+runtime/
