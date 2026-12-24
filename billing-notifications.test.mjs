@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHmac} from 'node:crypto';
 import {migrateBilling} from './stripe-billing.mjs';
-import {saveWorkflow,saveTemplate,setBillingOverride,automationHistory} from './marketing-automation.mjs';
+import {triggerDefinitions,saveWorkflow,saveTemplate,setBillingOverride,automationHistory} from './marketing-automation.mjs';
 import {billingNotificationService,migrateBillingNotifications,safeStripeLink,renderBillingTemplate,billingTemplates} from './billing-notifications.mjs';
 const now=Date.UTC(2026,11,23,12),N=now/1000;
 function fixture(mode='test',opts={}){
@@ -17,7 +17,8 @@ function fixture(mode='test',opts={}){
  const sub={id:'sub_Example',customer:customer.id,status:'active',items:{data:[{quantity:1,current_period_end:N+7*86400,price:{currency:'gbp',unit_amount:15000,recurring:{usage_type:'licensed',interval:'month',interval_count:1}}}]}};
  const checkout={id:'cs_'+mode+'_Example',customer:customer.id,mode:'subscription',status:'open',expires_at:N+3600,currency:'gbp',amount_subtotal:15000,url:'https://checkout.stripe.com/c/pay/example'};
  const sent=[];let clock=now;const req=async(m,p)=>{assert.equal(m,'GET');let x={'/account':{id:a},'/customers/cus_Example':customer,'/invoices/in_Example':invoice,'/subscriptions/sub_Example':sub,['/checkout/sessions/'+checkout.id]:checkout}[p];if(!x)throw Error('Unknown path');return x};
- const live={configured:mode==='live',webhookConfigured:true,webhookSecret:'whsec_example',enabled:mode==='live',accountId:a,portal:'https://billing.stripe.com/p/login/Example',mailbox:'billing@example.invalid',start:now-1000,...opts.live};
+ const live={deliveryTypes:triggerDefinitions.map(t=>t.id),configured:mode==='live',webhookConfigured:true,webhookSecret:'whsec_example',enabled:mode==='live',accountId:a,portal:'https://billing.stripe.com/p/login/Example',mailbox:'billing@example.invalid',start:now-1000,...opts.live};
+ if(!Object.hasOwn(live,"deliveryFrom"))live.deliveryFrom=live.start;
  const restart=()=>billingNotificationService(db,{config:{configured:mode==='test',mode:'test'},live,requests:{test:req,live:req},customerPortal:opts.customerPortal,mail:{send:opts.send|| (async m=>sent.push(m))},gmail:{mailbox:()=>opts.mailbox||'billing@example.invalid'},now:()=>clock});
  const service=restart();
  const event=(type,p='in_Example',fields={})=>service.captureStripeEvent({type,livemode:mode==='live',created:N,data:{object:{id:p,...fields}}},a);
@@ -92,4 +93,45 @@ test('persisted cutover cannot be moved backwards on restart and unsigned histor
 });
 test('future cutover does not send or queue pre-cutover events',async()=>{
  const f=fixture('live',{live:{start:now+1000}});f.sub.cancel_at_period_end=true;f.event('invoice.finalized');await f.service.tick();assert.equal(f.states().length,0);assert.equal(f.service.active(),false);f.advance(1000);assert.equal(f.service.active(),true);
+});
+test('delayed handover holds prior receipts and refuses a moved delivery boundary',async()=>{
+ const f=fixture('live',{live:{enabled:false,start:now,deliveryFrom:now+60000}});
+ f.sub.cancel_at_period_end=true;f.invoice.status='paid';f.event('invoice.paid');
+ assert.equal(f.service.status().deliveryFrom,null);f.live.enabled=true;
+ const running=f.restart();assert.equal(running.active(),false);f.advance(60000);
+ await running.tick();assert.deepEqual(f.states(),[['payment_receipt','held']]);assert.equal(f.sent.length,0);
+ f.live.deliveryFrom=now;assert.equal(f.restart().active(),false);assert.equal(f.restart().status().deliveryFrom,now+60000);
+});
+test('missing, early or malformed handover keeps receipt delivery off while intake continues',async()=>{
+ for(const deliveryFrom of [0,now-1000,now+1,NaN]){
+  const f=fixture('live',{live:{start:now,deliveryFrom}});f.sub.cancel_at_period_end=true;f.event('invoice.paid');
+  await f.service.tick();assert.equal(f.service.active(),false);assert.deepEqual(f.states(),[['payment_receipt','pending']]);assert.equal(f.sent.length,0);
+ }
+});
+test('actual payment before sender handover cannot be replayed by a later event',async()=>{
+ const f=fixture('live',{live:{start:now-10000,deliveryFrom:now}});f.invoice.status='paid';f.invoice.status_transitions.paid_at=N-1;f.sub.cancel_at_period_end=true;f.event('invoice.paid');
+ await f.service.tick();assert.equal(f.sent.length,0);assert.deepEqual(f.states(),[['payment_receipt','skipped']]);
+});
+test('opt-in Stripe login with verified invoice uses GET only and sends once across restart',async()=>{
+ const f=fixture('live',{live:{portalLogin:true},customerPortal:async()=>{throw Error('Unexpected session creation')}});
+ enable(f,'payment_failed');f.sub.cancel_at_period_end=true;f.invoice.attempt_count=1;f.event('invoice.payment_failed');await f.service.tick();
+ f.event('invoice.payment_failed');await f.restart().tick();assert.equal(f.sent.length,1);
+ assert.ok(f.sent[0].body.includes(f.live.portal));assert.ok(f.sent[0].body.includes(f.invoice.hosted_invoice_url));assert.doesNotMatch(f.sent[0].body,/session\?|secret=/);
+});
+test('login route blocks invalid portal, customer mismatch, paid invoice and untrusted invoice link',async()=>{
+ for(const change of [f=>f.live.portal='https://example.invalid/p/login/Bad',f=>f.customer.email='wrong@example.invalid',f=>f.invoice.status='paid',f=>f.invoice.hosted_invoice_url='https://example.invalid/i/Bad']){
+  const f=fixture('live',{live:{portalLogin:true}});enable(f,'payment_failed');f.sub.cancel_at_period_end=true;f.invoice.attempt_count=1;change(f);f.event('invoice.payment_failed');await f.service.tick();assert.equal(f.sent.length,0);assert.deepEqual(f.states(),[['payment_failed','skipped']]);
+ }
+});
+test('receipt-only handover holds other active notices without blocking receipts',async()=>{
+ const f=fixture('live',{live:{deliveryTypes:['payment_receipt']}});f.event('invoice.finalized');await f.service.tick();
+ assert.deepEqual(f.states(),[['invoice_request','held'],['subscription_renewal','held']]);assert.equal(f.sent.length,0);
+ f.invoice.status='paid';f.event('invoice.paid');await f.service.tick();assert.equal(f.sent.length,1);
+ assert.equal(f.db.prepare("SELECT count(*) n FROM billing_notice_jobs WHERE state='held'").get().n,2);
+});
+test('empty and unknown delivery scopes fail closed without blocking intake',async()=>{
+ for(const deliveryTypes of [[],['unknown'],['payment_receipt','unknown']]){
+  const f=fixture('live',{live:{deliveryTypes}});f.sub.cancel_at_period_end=true;f.event('invoice.finalized');await f.service.tick();
+  assert.equal(f.service.status().intakeReady,true);assert.equal(f.service.active(),false);assert.equal(f.sent.length,0);
+ }
 });
