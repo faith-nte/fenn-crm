@@ -28,6 +28,21 @@ MOCK
 chmod +x bin/* hooks/*
 if SSH_ORIGINAL_COMMAND='deploy main' bash receive; then exit 1; fi
 export SSH_ORIGINAL_COMMAND="deploy $new"
+# A rejected preflight must never switch current or run restart.
+printf '#!/bin/bash\necho restart >> restarted\n' > hooks/restart
+printf '#!/bin/bash\nexit 42\n' > hooks/preflight
+SSH_ORIGINAL_COMMAND="deploy $new" bash receive && exit 1 || rc=$?
+[[ $rc == 42 && ! -e restarted && ! -e release.log ]]
+[[ $(readlink current) == "$root/releases/$old" ]]
+printf '#!/bin/bash\nexit 0\n' > hooks/preflight
+export new=$(printf 'd%.0s' {1..40})
+export SSH_ORIGINAL_COMMAND="deploy $new"
+# A competing run must stop before creating a candidate.
+(
+  flock -n 8
+  bash receive && exit 1 || rc=$?
+  [[ $rc == 75 && ! -e "releases/$new" && ! -e restarted ]]
+) 8>release.lock
 if bad="$new" bash receive; then exit 1; fi
 [[ $(readlink current) == "$root/releases/$old" ]]
 grep -q "rollback $old" release.log
@@ -35,3 +50,10 @@ export new=$(printf 'c%.0s' {1..40})
 [[ $(SSH_ORIGINAL_COMMAND="deploy $new" bash receive) == "healthy $new" ]]
 grep -q "healthy $new" release.log
 [[ $(readlink current) == "$root/releases/$new" ]]
+
+# A replay must not restart the active application.
+before=$(wc -l < release.log)
+starts=$(wc -l < restarted)
+[[ $starts == 3 ]]
+if SSH_ORIGINAL_COMMAND="deploy $new" bash receive; then exit 1; fi
+[[ $(wc -l < restarted) == "$starts" && $(wc -l < release.log) == "$before" && $(readlink current) == "$root/releases/$new" ]]
