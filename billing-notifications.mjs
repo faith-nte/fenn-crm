@@ -1,3 +1,4 @@
+import {communicationAllowed} from './communication-policy.mjs';
 import {jobDefinition} from './automation-definitions.mjs';
 import {createHash} from 'node:crypto';
 import {stripeTransport,verifyStripeEvent} from './stripe-billing.mjs';
@@ -217,6 +218,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
    const currentWorkflow=jobDefinition(db,j);
    if(!currentWorkflow){update(j,j.body?'uncertain':'skipped','Workflow disabled before delivery');return}
    if(j.mode==='test'){update(j,'simulated','Verified test event; no email sent');return}
+   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='contact_preferences'").get()&&!communicationAllowed(db,d.contact.id,'email','transactional',d.contact.email)){update(j,'skipped','Communication preference suppresses email');return}
    if(j.body&&(j.contact_id!==d.contact.id||norm(j.recipient)!==norm(d.contact.email)||j.subject!==d.template.subject||j.body!==d.template.body)){update(j,'uncertain','Customer or billing details changed after delivery was reserved');return}
    // Persist exact text and recipient before the Gmail delivery reservation.
    db.prepare("UPDATE billing_notice_jobs SET state='sending',contact_id=?,recipient=?,subject=?,body=? WHERE key=?").run(d.contact.id,d.contact.email,d.template.subject,d.template.body,j.key);

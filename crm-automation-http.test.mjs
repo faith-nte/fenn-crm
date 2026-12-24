@@ -30,6 +30,18 @@ test('native workflow API requires authentication and origin; export, draft life
  assert.deepEqual(await (await get('crm-jobs')).json(),[]);
  assert.equal((await (await get('crm-alerts')).json()).failedJobCount,0);
  assert.equal((await post('crm-approve',{id:'unknown',confirmation:'APPROVE EMAIL'})).status,400);
+ const graph={operation:'save',name:'Synthetic graph',definition:{trigger:'contact.created',actions:[{type:'add_tag',value:'qa'}]}};
+ assert.equal((await get('graphs',{})).status,401);
+ assert.equal((await post('graphs',graph,{Authorization:auth})).status,403);
+ assert.equal((await post('graphs',graph,{Authorization:auth,Origin:'https://other.invalid'})).status,403);
+ const g=await (await post('graphs',graph)).json();assert.equal(g.status,'draft');
+ assert.equal((await post('graphs',{operation:'publish',id:g.id,revision:g.revision})).status,400);
+ const published=await (await post('graphs',{operation:'publish',id:g.id,revision:g.revision,confirmation:'PUBLISH'})).json();assert.equal(published.status,'active');
+ const gs=await (await get('graphs')).json();assert.equal(gs.settings.enabled,0);assert(gs.triggers.some(t=>t.id==='form.submitted'&&!t.available));
+ assert.equal((await fetch(origin+'/workflow-builder.js')).status,200);
+ assert.equal((await fetch(origin+'/workflow-builder.css')).status,200);
+ const page=await (await fetch(origin+'/admin/automation',{headers:{Authorization:auth}})).text();assert.match(page,/id="graph-workspace"/);assert.match(page,/id="legacy-automation"/);
+ const pref=await fetch(origin+'/admin/api/contact-preferences',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:'{}'});assert.equal(pref.status,403);
  const common=await (await get('definitions')).json();assert.equal(common.definitions.length,12);assert(common.triggers.some(t=>t.id==='contact.created'));assert.equal(common.deliveryEnabled,false);
  const d=await (await post('definitions',{name:'Common editor draft',trigger:'contact.created',action:'review',crmTiming:'immediate',delaySeconds:0})).json();assert.equal(d.status,'draft');
  const a=await (await post('action',{id:d.id,expectedRevision:d.revision,operation:'activate'})).json();assert.equal(a.status,'active');

@@ -1,3 +1,5 @@
+import {migratePreferences,preferences,setPreferences} from './communication-policy.mjs';
+import {migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
 import {triggerDefinitions} from './marketing-automation.mjs';
@@ -14,7 +16,7 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { openStore, defaultDataDir, defaultSchedule, setting, saveSetting, importArchive, importContacts, slug } from './store.mjs';
+import { atomic, openStore, defaultDataDir, defaultSchedule, setting, saveSetting, importArchive, importContacts, slug } from './store.mjs';
 import { bookingService, bookingDays, scheduleFromInput, BookingError } from './calendar.mjs';
 import { googleCalendar } from './google.mjs';
 import { getConversation, listConversations } from './conversations.mjs';
@@ -64,9 +66,11 @@ const email = conversationMail(db, gmail);
 migrateBillingNotifications(db);
 migrateOutbox(db);
 migrateCrmAutomation(db);
-const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:crmEventHandlers});
+migratePreferences(db);
+migrateGraphs(db);
+const events=worker(db,{maxAttempts:Number(process.env.CRM_EVENT_MAX_ATTEMPTS??5),handlers:graphHandlers(crmEventHandlers)});
 function processEvents(){
-  try { events.drain(); } catch { console.warn('Native outbox unavailable. Check database health.'); }
+  try { events.drain(); reconcileGraphFailures(db); } catch { console.warn('Native outbox unavailable. Check database health.'); }
 }
 processEvents();
 setInterval(processEvents,2000).unref();
@@ -209,6 +213,7 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/marketing/templates')return json(response,{templates:templates(db),variables});
       if(path==='/admin/api/marketing/template-history'){try{return json(response,templateHistory(db,url.searchParams.get('id')))}catch(e){throw new BookingError(400,e.message)}}
       if(path==='/admin/api/marketing/preview'){try{const v=url.searchParams.get('version');return json(response,renderTemplate(templateVersion(db,url.searchParams.get('id'),v?Number(v):null),sampleContext))}catch(e){throw new BookingError(400,e.message)}}
+      if(path==='/admin/api/automation/graphs')return json(response,graphWorkspace(db,url.searchParams.get('id')));
       if(path==='/admin/api/automation/definitions'){
         const data=definitions(db,triggerDefinitions);return json(response,{...data,triggers:[...data.triggers,...crmTriggers.map(id=>({id,label:({'contact.created':'New contact created','opportunity.created':'New enquiry / opportunity','opportunity.stage_changed':'Opportunity stage changed','appointment.booked':'Appointment booked','appointment.rescheduled':'Appointment rescheduled','appointment.cancelled':'Appointment cancelled'})[id],name:id}))],jobs:crmAutomationHistory(db),alerts:crmAutomationAlerts(db).failedJobCount,deliveryEnabled:crmAutomationOptions.enabled});
       }
@@ -235,7 +240,7 @@ const server = createServer(async (request, response) => {
       if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
-      if (['/styles.css','/booking.js','/admin.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 
       if (path === '/admin/google/connect') return redirect(response, google.startAuthorization());
       if (path === '/admin/gmail/connect') return redirect(response, gmail.startAuthorization());
@@ -296,7 +301,7 @@ const server = createServer(async (request, response) => {
         if (!row) throw new BookingError(404, 'Contact not found.');
         const source = row.archive ? JSON.parse(row.archive) : {};
         const { total: conversations } = db.prepare('SELECT count(*) AS total FROM conversations WHERE contact_id = ?').get(id);
-        return json(response, { id, notes:source.notes ?? [], tasks:source.tasks ?? [], company:source.companyName || source.businessName || '', dnd:source.dnd, conversations });
+        return json(response, { id, notes:source.notes ?? [], tasks:source.tasks ?? [], company:source.companyName || source.businessName || '', dnd:source.dnd, preferences:preferences(db,id), preferenceHistory:db.prepare('SELECT source,at,current FROM contact_preference_audit WHERE contact_id=? ORDER BY id DESC LIMIT 20').all(id), conversations });
       }
       if (path === '/api/booking') {
         const schedule = getSchedule();
@@ -313,6 +318,14 @@ const server = createServer(async (request, response) => {
       }
     }
     if (method === 'POST') {
+      if(path==='/admin/api/automation/graphs'){
+        if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
+        try{return json(response,graphOperation(db,await input(request)))}catch(e){throw new BookingError(400,e.message)}
+      }
+      if(path==='/admin/api/contact-preferences'){
+        if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
+        const payload=await input(request);try{return json(response,atomic(db,()=>setPreferences(db,payload.id,payload,'owner')))}catch(e){throw new BookingError(400,e.message)}
+      }
       if(path==='/admin/api/automation/replay'){
         if(request.headers.origin!==origin)throw new BookingError(403,'Owner origin required');
         const payload=await input(request,1024);

@@ -19,13 +19,13 @@ export function migrateDefinitions(db,triggers){
  SELECT ?,?,?,trigger,CASE enabled WHEN 1 THEN 'active' ELSE 'paused' END,action,template_id,condition_kind,min_amount,updated_at,updated_at FROM native_workflows WHERE trigger=?`).run(legacyId(t.id),t.label,t.trigger,t.id);
 }
 export function definitions(db,triggers){
- return {triggers:triggers.map(t=>({id:t.id,label:t.trigger,name:t.label})),definitions:db.prepare(`SELECT d.*,t.name AS template_name FROM automation_definitions d LEFT JOIN marketing_templates t ON t.id=d.template_id ORDER BY CASE status WHEN 'archived' THEN 1 ELSE 0 END,name COLLATE NOCASE,id`).all().map(d=>({...d,action:d.crm_action??d.action}))};
+ return {triggers:triggers.map(t=>({id:t.id,label:t.trigger,name:t.label})),definitions:db.prepare(`SELECT d.*,t.name AS template_name FROM automation_definitions d LEFT JOIN marketing_templates t ON t.id=d.template_id WHERE d.trigger<>'workflow.graph' ORDER BY CASE status WHEN 'archived' THEN 1 ELSE 0 END,name COLLATE NOCASE,id`).all().map(d=>({...d,action:d.crm_action??d.action}))};
 }
 export function activeDefinition(db,trigger){return db.prepare("SELECT * FROM automation_definitions WHERE trigger=? AND status='active'").get(trigger)}
 export function jobDefinition(db,j){const d=get(db,j.automation_id||legacyId(j.type));return d?.status==='active'&&d.trigger===j.type&&d.activation===(j.automation_activation??1)?d:null}
 function record(db,d,state,reason,at){db.prepare('INSERT INTO native_automation_audit(job_key,trigger,state,reason,created_at) VALUES(?,?,?,?,?)').run('definition:'+d.id,d.trigger,'definition_'+state,d.name+': '+reason,at)}
 function transaction(db,fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}
-function checked(db,input){const d=get(db,input.id);if(!d)throw Error('Automation not found');if(d.revision!==input.expectedRevision)throw Error('Automation changed; refresh before editing');return d}
+function checked(db,input){const d=get(db,input.id);if(!d||d.trigger==='workflow.graph')throw Error('Automation not found');if(d.revision!==input.expectedRevision)throw Error('Automation changed; refresh before editing');return d}
 function syncLegacy(db,d){
  if(d.id!==legacyId(d.trigger))return;
  db.prepare('UPDATE native_workflows SET enabled=?,template_id=COALESCE(?,template_id),condition_kind=?,min_amount=?,action=?,updated_at=? WHERE trigger=?').run(Number(d.status==='active'),d.template_id,d.condition_kind,d.min_amount,'send_email',d.updated_at,d.trigger);

@@ -1,3 +1,4 @@
+import {communicationAllowed,rememberWithdrawal} from './communication-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { atomic } from './store.mjs';
 
@@ -62,9 +63,12 @@ export function createOpportunity(db,input,t=now()) {
  });
 }
 export function moveOpportunity(db,input,t=now()) {
+ return atomic(db,()=>moveOpportunityInTransaction(db,input,t));
+}
+// Used only within an existing durable event transaction.
+export function moveOpportunityInTransaction(db,input,t=now()) {
  const key=id(input.id), expected=version(input.expectedVersion), next=stage(input.stage);
  const reason=next==='lost'?str(input.lostReason,500):null;
- return atomic(db,()=>{
  const old=get(db,key);if(!old)fail('Opportunity not found');
  if(old.version!==expected)fail('Opportunity changed; refresh before moving');
  if(old.stage===next&&old.lost_reason===reason)return old;
@@ -72,7 +76,6 @@ export function moveOpportunity(db,input,t=now()) {
  const updated=get(db,key);
  db.prepare('INSERT INTO opportunity_history VALUES(?,?,?,?,?,?)').run(randomUUID(),key,updated.version,old.stage,next,t);
  emit(db,updated,'opportunity.stage_changed',t);return updated;
- });
 }
 export function listOpportunities(db,filter=null) {
  if(filter!==null)stage(filter);
@@ -84,7 +87,7 @@ export function pipelineReport(db) {
 }
 export function recordMarketingPermission(db,contactId,permitted,evidence,t=now()){
  if(typeof permitted!=='boolean')fail('Explicit decision required');
- db.prepare('INSERT INTO marketing_permissions VALUES(?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET permitted=excluded.permitted,evidence=excluded.evidence,recorded_at=excluded.recorded_at').run(id(contactId),Number(permitted),str(evidence,500),t);
+ atomic(db,()=>{db.prepare('INSERT INTO marketing_permissions VALUES(?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET permitted=excluded.permitted,evidence=excluded.evidence,recorded_at=excluded.recorded_at').run(id(contactId),Number(permitted),str(evidence,500),t);if(!permitted)rememberWithdrawal(db,contactId,t)});
 }
 export function createCampaignDraft(db,input,t=now()){
  const campaignId=id(input.id),title=str(input.title,200),subject=str(input.subject,200),body=str(input.body,20000);
@@ -114,6 +117,7 @@ export function previewCampaign(db,campaignId) {
  else if(!archive||archive.dnd||archive.doNotDisturb)reason='do-not-disturb-or-unknown';
  else if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reason='invalid-email';
  else if(suppressed.has(email))reason='address-suppressed';
+ else if(!communicationAllowed(db,r.id,'email','marketing',email))reason='address-suppressed';
  else if(seen.has(email))reason='duplicate-email';
  if(reason)excluded.push({contactId:r.id,reason});else{seen.add(email);eligible.push({contactId:r.id})}
  }

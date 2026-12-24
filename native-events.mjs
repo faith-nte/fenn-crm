@@ -14,11 +14,11 @@ export const noticeTypes = {
   subscription_cancelled: 'subscription.cancellation_notice'
 };
 const sources = {
-  contact: 'contacts', appointment: 'bookings', opportunity: 'pipeline',
+  workflow:'workflow', email:'conversations',customer:'conversations', contact: 'contacts', appointment: 'bookings', opportunity: 'pipeline',
   invoice: 'billing', payment: 'billing', subscription: 'billing'
 };
 const types = new Set([
-  'contact.created','contact.updated','appointment.confirmed','appointment.released',
+  'workflow.continue','email.received','customer.replied','contact.dnd_changed','contact.tags_changed','contact.created','contact.updated','appointment.confirmed','appointment.released',
   'appointment.rescheduled','opportunity.created','opportunity.stage_changed',
   'invoice.created','invoice.opened','invoice.closed','payment.succeeded',
   'subscription.created','subscription.activated','subscription.cancelled',
@@ -54,6 +54,6 @@ export function authenticatedEvent(raw, signature, sentAt, {key,scope}, now=Date
   let event;
   try { event = JSON.parse(raw.toString('utf8')); } catch { invalid(); }
   validateEvent(event);
-  if (event.sourceModule !== scope || event.createdAt > now+300000) invalid();
+  if (['contact.dnd_changed','contact.tags_changed','workflow.continue'].includes(event.eventType) || event.sourceModule !== scope || event.createdAt > now+300000) invalid();
   return event;
 }

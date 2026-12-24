@@ -1,3 +1,4 @@
+import {mountGraphWorkspace,mountPreferences} from './workflow-builder.js';
 const el = (id) => document.getElementById(id);
 const page = {
   '/admin/pipeline':'pipeline', '/admin/marketing':'marketing', '/admin/automation':'automation',
@@ -41,8 +42,10 @@ async function showContact(row) {
   status('contact-detail-status', 'Loading contact history…');
   dialog.showModal();
   try {
+    el('contact-preferences').replaceChildren();
     const detail = await api('contacts/' + row.id);
     if (dialog.dataset.contact !== row.id) return;
+    mountPreferences(el('contact-preferences'),api,row.id,detail.preferences);
     if (detail.conversations) {
       conversations.href = '/admin/conversations?' + new URLSearchParams({ contact:row.id });
       conversations.textContent = `View conversations (${detail.conversations})`;
@@ -674,7 +677,7 @@ try {
   else if (page === 'dashboard') await dashboardPage();
   else if(page==='pipeline'){await pipelinePage();await reportingTools();}
   else if(page==='marketing')await marketingPage();
-  else if(page==='automation')await automationPage();
+  else if(page==='automation'){await automationPage();await mountGraphWorkspace(el('graph-workspace'),api);}
   else await contactsPage();
 } catch (error) {
   status({

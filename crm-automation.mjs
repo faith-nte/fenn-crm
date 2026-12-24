@@ -1,3 +1,5 @@
+import {communicationAllowed} from './communication-policy.mjs';
+import {graphJobEligible} from './workflow-graphs.mjs';
 // Native non-billing dispatch. Existing Stripe and appointment notification workers
 // remain authoritative for their standard notifications; no provider calls by default.
 import {randomUUID,createHash} from 'node:crypto';
@@ -98,7 +100,7 @@ function details(db,e){
  return null;
 }
 function recipient(db,contactId,category){
- const c=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);if(!c)return null;
+ const c=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);if(!c||!communicationAllowed(db,contactId,'email',category))return null;
  const email=address(c.email);if(!validEmail(email))return null;
  // An ambiguous address or explicit suppression must not receive any automation.
  const matches=db.prepare('SELECT id,archive FROM contacts WHERE lower(trim(email))=?').all(email);
@@ -135,6 +137,7 @@ export function dispatchCrmEvents(db,at=Date.now()){
  nativeWorker(db,{handlers:crmEventHandlers,now:()=>at}).drain(100);
 }
 function currentDetails(db,j,at){
+ if(j.graph_enrolment_id)return graphJobEligible(db,j,at);
  const w=get(db,j.workflow_id);
  if(!w||w.status!=='active'||w.version!==j.workflow_version)return null;
  const r=db.prepare('SELECT * FROM native_outbox WHERE id=?').get(j.event_id);let d;try{d=details(db,{eventType:r.type,recordId:r.record_id,data:JSON.parse(r.data)})}catch{return null}
@@ -189,7 +192,7 @@ export async function runCrmAutomation(db,{mail,mailbox,approvedMailbox='',enabl
  if(!await verifyBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(j.booking_id))){finish(db,j,'cancelled','Calendar event changed',clock());continue}
  }
  if(!recheck(db,j,clock())||address(mailbox?.())!==address(approvedMailbox)){finish(db,j,'cancelled','Eligibility changed',clock());continue}
- await mail.send({requestId:j.id,contactId:j.contact_id,expectedRecipient:c.email,expectedMailbox:approvedMailbox,subject:j.subject,body:j.body});
+ await mail.send({requestId:j.id,contactId:j.contact_id,expectedRecipient:c.email,expectedMailbox:approvedMailbox,category:j.category,subject:j.subject,body:j.body});
  finish(db,j,'sent','Provider confirmed',clock());
  }catch{const attempt=j.attempts+1;finish(db,j,attempt>=4?'failed':'pending',attempt>=4?'Delivery unconfirmed; owner review required':'Retry using same request ID',clock(),clock()+MIN*2**(attempt-1))}
  }

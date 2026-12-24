@@ -1,3 +1,4 @@
+import {communicationAllowed} from './communication-policy.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { atomic } from './store.mjs';
 import { BookingError } from './calendar.mjs';
@@ -141,6 +142,7 @@ export function conversationMail(db, gmail) {
     if (replyTo && (!original || original.subject !== subject)) {
       throw new BookingError(409, 'The original Gmail thread could not be verified. Open the reply again or start a new email.');
     }
+    if(!communicationAllowed(db,contact.id,'email',input.category||'transactional',contact.email))throw new BookingError(409,'Communication preference blocks this email.');
     const delivery = {
       request_id:requestId, conversation_id:conversationId || 'gmail-crm-' + randomUUID(),
       internet_id:'<' + requestId + '@' + mailbox.split('@')[1] + '>',

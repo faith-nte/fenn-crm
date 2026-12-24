@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fenn Digital CRM</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/workflow-builder.css">
   <script type="module" src="/admin.js"></script>
 </head>
 <body class="admin-body">
@@ -67,6 +68,7 @@
         <a id="contact-conversations" class="text-button" hidden>View conversations</a>
         <section aria-labelledby="notes-heading"><h3 id="notes-heading">Notes</h3><ul id="contact-notes"></ul></section>
         <section aria-labelledby="tasks-heading"><h3 id="tasks-heading">Tasks</h3><ul id="contact-tasks"></ul></section>
+        <div id="contact-preferences"></div>
         <p id="contact-detail-status" role="status"></p>
       </dialog>
     </section>
@@ -138,6 +140,8 @@
  </section><section id="marketing-campaigns" hidden><div class="growth-panel"><div class="section-heading"><div><h2>Email campaigns</h2><p class="muted">Draft only · Delivery disabled</p></div></div><form id="growth-campaign-form"><label>Reusable marketing template<select id="campaign-template"><option value="">Start blank</option></select></label><label>Campaign name<input id="growth-campaign-title" required maxlength="200"></label><label>Subject<input id="growth-campaign-subject" required maxlength="200"></label><label>Message<textarea id="growth-campaign-body" required maxlength="20000" rows="5"></textarea></label><label>Find recipients<input type="search" id="growth-campaign-search" placeholder="Search contacts" autocomplete="off"></label><div id="growth-candidate-results" class="growth-candidates" aria-live="polite"></div><p id="growth-candidate-count" role="status">0 selected</p><button type="submit" class="primary">Save draft and check eligibility</button><p id="growth-campaign-status" role="status"></p></form><details class="growth-permissions"><summary>Record marketing permission</summary><form id="growth-permission-form"><label>Contact from search results<select id="growth-permission-contact" required><option value="">Choose contact</option></select></label><label>Decision<select id="growth-permission-decision" required><option value="">Choose decision</option><option value="allow">Permission confirmed</option><option value="deny">Permission withdrawn</option></select></label><label>Evidence (source and date)<input id="growth-permission-evidence" maxlength="500" required placeholder="Record the evidence you obtained"></label><button type="submit" class="outline">Record permission</button><p id="growth-permission-status" role="status"></p></form></details><h3>Saved drafts</h3><div id="growth-drafts"></div><div id="growth-draft-detail" aria-live="polite"></div></div></section><section id="marketing-delivery" class="card" hidden><h2>Delivery history</h2><div id="marketing-history"></div></section>
  </section>
  <section id="automation" hidden>
+ <div id="graph-workspace"></div>
+ <details class="card" id="legacy-automation"><summary>Existing automations &amp; email approvals</summary>
  <div class="section-heading"><div><h1>Automation</h1><p class="muted">Manage native event-driven automations.</p></div><button type="button" class="primary" id="automation-new">Create Automation</button></div>
  <section class="card automation-panel" aria-labelledby="automation-list-title">
  <div class="section-heading"><h2 id="automation-list-title">Automations</h2><span class="muted" id="automation-count" aria-live="polite"></span></div>
@@ -171,6 +175,7 @@
  <div class="section-heading"><p id="billing-notice-status" role="status">Checking connection…</p><button type="button" class="outline" id="billing-notice-refresh">Refresh</button></div><div id="billing-notice-connections" class="billing-notice-connections"></div><p id="billing-notice-counts" class="muted"></p></details></section>
  <section class="card automation-panel"><h2>Native CRM jobs</h2><p id="automation-crm-status" role="status"></p><div id="automation-crm-jobs"></div><div id="automation-crm-review" hidden><h3>Review message</h3><p id="automation-crm-recipient"></p><strong id="automation-crm-subject"></strong><pre id="automation-crm-body"></pre><button type="button" class="outline" id="automation-crm-approve">Approve email</button></div></section>
  <section class="card automation-panel"><h2>Execution and audit history</h2><div id="automation-history"></div></section>
+ </details>
  </section>
      <section id="payments" hidden>
       <div class="section-heading"><div><h1>Payments</h1><p class="muted" id="subscription-source"></p></div></div>
