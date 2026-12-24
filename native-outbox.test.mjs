@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -106,7 +107,12 @@ test('pending data survives producer exit and concurrent independent worker proc
   db.close();
   const children=Array.from({length:4},()=>spawn(process.execPath,
     ['--input-type=module','-e',run+'worker(db).drain();db.close()',path],options));
-  for(const [code] of await Promise.all(children.map(c=>once(c,'exit'))))assert.equal(code,0);
+  await Promise.all(children.map(async child=>{
+    let diagnostic='';
+    child.stderr.on('data',chunk=>{ diagnostic+=chunk });
+    const [code]=await once(child,'close');
+    assert.equal(code,0,diagnostic);
+  }));
   const reopened=openStore(path);
   try{
     assert.equal(count(reopened,'native_automation_audit'),1);
@@ -302,4 +308,22 @@ test('Automation history renders correlation and retry data, and replay requires
   approved=true;
   await button.onclick();
   assert.equal(state(db).status,'pending');
+});
+
+test('worker waits for an existing database lock before journal setup',async t=>{
+  const path=mkdtempSync(join(tmpdir(),'native-boot-'));
+  const lock=new DatabaseSync(join(path,'crm.sqlite'));
+  t.after(()=>{lock.close();rmSync(path,{recursive:true,force:true})});
+  lock.exec('BEGIN EXCLUSIVE');
+  const child=spawn(process.execPath,['--input-type=module','-e',`
+    import {openStore} from './store.mjs';
+    process.stdout.write('ready');
+    openStore(process.argv[1]).close();
+  `,path],{env:{PATH:process.env.PATH,HOME:path}});
+  let diagnostic='';
+  child.stderr.on('data',chunk=>{diagnostic+=chunk});
+  const done=once(child,'close');
+  child.stdout.once('data',()=>setTimeout(()=>lock.exec('ROLLBACK'),200));
+  const [code]=await done;
+  assert.equal(code,0,diagnostic);
 });
