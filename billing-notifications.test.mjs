@@ -18,9 +18,10 @@ function fixture(mode='test',opts={}){
  const checkout={id:'cs_'+mode+'_Example',customer:customer.id,mode:'subscription',status:'open',expires_at:N+3600,currency:'gbp',amount_subtotal:15000,url:'https://checkout.stripe.com/c/pay/example'};
  const sent=[];let clock=now;const req=async(m,p)=>{assert.equal(m,'GET');let x={'/account':{id:a},'/customers/cus_Example':customer,'/invoices/in_Example':invoice,'/subscriptions/sub_Example':sub,['/checkout/sessions/'+checkout.id]:checkout}[p];if(!x)throw Error('Unknown path');return x};
  const live={configured:mode==='live',webhookConfigured:true,webhookSecret:'whsec_example',enabled:mode==='live',accountId:a,portal:'https://billing.stripe.com/p/login/Example',mailbox:'billing@example.invalid',start:now-1000,...opts.live};
- const service=billingNotificationService(db,{config:{configured:mode==='test',mode:'test'},live,requests:{test:req,live:req},customerPortal:opts.customerPortal,mail:{send:opts.send|| (async m=>sent.push(m))},gmail:{mailbox:()=>opts.mailbox||'billing@example.invalid'},now:()=>clock});
+ const restart=()=>billingNotificationService(db,{config:{configured:mode==='test',mode:'test'},live,requests:{test:req,live:req},customerPortal:opts.customerPortal,mail:{send:opts.send|| (async m=>sent.push(m))},gmail:{mailbox:()=>opts.mailbox||'billing@example.invalid'},now:()=>clock});
+ const service=restart();
  const event=(type,p='in_Example',fields={})=>service.captureStripeEvent({type,livemode:mode==='live',created:N,data:{object:{id:p,...fields}}},a);
- return {db,service,sent,invoice,sub,customer,checkout,event,advance:ms=>clock+=ms,states:()=>db.prepare('SELECT type,state,reason FROM billing_notice_jobs ORDER BY type').all().map(x=>[x.type,x.state])};
+ return {db,service,live,restart,sent,invoice,sub,customer,checkout,event,advance:ms=>clock+=ms,states:()=>db.prepare('SELECT type,state,reason FROM billing_notice_jobs ORDER BY type').all().map(x=>[x.type,x.state])};
 }
 test('secure link host and portal path validation',()=>{assert(safeStripeLink('https://billing.stripe.com/p/login/Ab12','portal'));for(const url of ['http://billing.stripe.com/p/login/A','https://billing.stripe.com.evil/p/login/A','https://billing.stripe.com/p/session/xyz','https://billing.stripe.com/p/login/A?x=1','https://evil.test@billing.stripe.com/p/login/A'])assert.equal(safeStripeLink(url,'portal'),null)});
 test('all four templates include portal and use appropriate amount/date',()=>{for(const t of billingTemplates){const m=renderBillingTemplate(t.id,{name:'Alex',portal:'portal',service:'Website',amount:15000,reference:'A',due:N,paid:N,link:'invoice',cycle:'month'});assert(m.body.includes('portal'));assert(m.body.includes('£150.00'));assert(!m.subject.includes('\n'));}});
@@ -70,4 +71,25 @@ test('delayed native event runs once after due time in sandbox and preactivation
  f.service.captureStripeEvent({type:'invoice.finalized',livemode:false,created:N-2,data:{object:{id:'in_Example'}}},'acct_Example');
  assert.equal(f.states().length,0);f.event('invoice.finalized');await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','pending']]);
  f.advance(60001);await f.service.tick();f.event('invoice.finalized');await f.service.tick();assert.deepEqual(f.states(),[['invoice_request','simulated']]);assert.equal(f.sent.length,0);
+});
+
+test('signed historical events acknowledged; post-cutover events durably queued while mail disabled, replay once after restart',async()=>{
+ const f=fixture('live',{live:{enabled:false,start:now}});f.sub.cancel_at_period_end=true;f.invoice.status='paid';
+ const sign=async(service,time,type='invoice.paid')=>{const body=Buffer.from(JSON.stringify({id:'evt_Cutover',type,livemode:true,created:time,data:{object:{id:'in_Example'}}}));const sig='t='+N+',v1='+createHmac('sha256','whsec_example').update(N+'.').update(body).digest('hex');return service.liveWebhook(body,sig)};
+ await sign(f.service,N-1);assert.equal(f.states().length,0);await sign(f.service,N);await sign(f.service,N);
+ await f.service.tick();assert.deepEqual(f.states(),[['payment_receipt','pending']]);assert.equal(f.sent.length,0);
+ f.live.enabled=true;const resumed=f.restart();await resumed.tick();await sign(resumed,N);await resumed.tick();
+ assert.deepEqual(f.states(),[['payment_receipt','sent']]);assert.equal(f.sent.length,1);
+});
+test('authoritative historical paid timestamp suppresses a newly created webhook',async()=>{
+ const f=fixture('live',{live:{start:now}});f.invoice.status='paid';f.invoice.status_transitions.paid_at=N-1;f.sub.cancel_at_period_end=true;
+ f.event('invoice.paid');await f.service.tick();assert.deepEqual(f.states(),[['payment_receipt','skipped']]);assert.equal(f.sent.length,0);
+});
+test('persisted cutover cannot be moved backwards on restart and unsigned historical jobs are held',async()=>{
+ const f=fixture('live',{live:{start:now}});f.sub.cancel_at_period_end=true;f.event('invoice.finalized');
+ f.live.start=now-1000;const changed=f.restart();assert.equal(changed.status().cutoverAt,now);assert.equal(changed.active(),false);await changed.tick();assert.equal(f.sent.length,0);
+ f.live.start=now;f.db.prepare('UPDATE billing_notice_jobs SET source_at=NULL').run();await f.restart().tick();assert.deepEqual(f.states(),[['invoice_request','held']]);assert.equal(f.sent.length,0);
+});
+test('future cutover does not send or queue pre-cutover events',async()=>{
+ const f=fixture('live',{live:{start:now+1000}});f.sub.cancel_at_period_end=true;f.event('invoice.finalized');await f.service.tick();assert.equal(f.states().length,0);assert.equal(f.service.active(),false);f.advance(1000);assert.equal(f.service.active(),true);
 });

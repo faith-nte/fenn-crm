@@ -201,7 +201,7 @@ const server = createServer(async (request, response) => {
   
       const chunks=[];let bytes=0;for await(const chunk of request){bytes+=chunk.length;if(bytes>1048576)throw new BookingError(413,'Payload too large');chunks.push(chunk)}
       const raw=Buffer.concat(chunks),signature=request.headers['stripe-signature'];
-      if(billingNotices.active()){
+      if(noticeLiveConfig.webhookConfigured){
         let liveSignature=false;
         try{liveSignature=verifyStripeEvent(raw,signature,noticeLiveConfig.webhookSecret).livemode;}catch{}
         if(liveSignature){try{return json(response,await billingNotices.liveWebhook(raw,signature));}catch{throw new BookingError(503,'Live billing notification unavailable; retry later');}}

@@ -46,10 +46,11 @@ export function migrateBillingNotifications(db){
  db.exec(`CREATE TABLE IF NOT EXISTS billing_notice_jobs(
  key TEXT PRIMARY KEY, mode TEXT NOT NULL, account_id TEXT NOT NULL, type TEXT NOT NULL, provider_id TEXT NOT NULL, period_end INTEGER NOT NULL DEFAULT 0,
  state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, next_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, contact_id TEXT, recipient TEXT, subject TEXT, body TEXT);
- CREATE INDEX IF NOT EXISTS billing_notice_ready ON billing_notice_jobs(state,next_at);`);
+ CREATE INDEX IF NOT EXISTS billing_notice_ready ON billing_notice_jobs(state,next_at);
+ CREATE TABLE IF NOT EXISTS billing_notice_cutover(account_id TEXT PRIMARY KEY, start_at INTEGER NOT NULL CHECK(start_at>0), recorded_at INTEGER NOT NULL);`);
  migrateMarketingAutomation(db);
  const columns=new Set(db.prepare('PRAGMA table_info(billing_notice_jobs)').all().map(c=>c.name));
- for(const [name,type] of [['template_id','TEXT'],['template_version','INTEGER'],['condition_kind','TEXT'],['min_amount','INTEGER'],['automation_id','TEXT'],['automation_activation','INTEGER']])if(!columns.has(name))db.exec('ALTER TABLE billing_notice_jobs ADD COLUMN '+name+' '+type);
+ for(const [name,type] of [['template_id','TEXT'],['template_version','INTEGER'],['condition_kind','TEXT'],['min_amount','INTEGER'],['automation_id','TEXT'],['automation_activation','INTEGER'],['source_at','INTEGER']])if(!columns.has(name))db.exec('ALTER TABLE billing_notice_jobs ADD COLUMN '+name+' '+type);
 }
 export function billingNoticeConfig(env=process.env){
  const secret=env.STRIPE_BILLING_NOTICES_LIVE_KEY||'',webhookSecret=env.STRIPE_BILLING_NOTICES_LIVE_WEBHOOK_SECRET||'';
@@ -64,13 +65,19 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
  let busy=false,lastScan=0,scanError=null;
  const account=async mode=>{const cfg=cfgs[mode];if(!cfg.configured)throw Error('Stripe access not configured');
  const a=await transport(mode)('GET','/account');if(!remoteId(a.id,'acct_')||(mode==='live'&&a.id!==cfg.accountId))throw Error('Stripe account not verified');return a.id};
- const active=()=>live.enabled&&live.configured&&live.webhookConfigured&&!!live.portal&&remoteId(live.accountId,'acct_')&&live.start>0&&live.start<=now()&&emailOk(live.mailbox)&&norm(gmail.mailbox())===live.mailbox;
+ // Pin the approved epoch per account; later environment changes cannot move it.
+ const configuredStart=Number.isSafeInteger(live.start)&&live.start>0&&live.start%1000===0;
+ if(configuredStart&&remoteId(live.accountId,'acct_'))db.prepare('INSERT OR IGNORE INTO billing_notice_cutover VALUES(?,?,?)').run(live.accountId,live.start,now());
+ const cutover=()=>remoteId(live.accountId,'acct_')?db.prepare('SELECT start_at FROM billing_notice_cutover WHERE account_id=?').get(live.accountId)?.start_at:null;
+ const ready=()=>live.configured&&live.webhookConfigured&&!!live.portal&&remoteId(live.accountId,'acct_')&&configuredStart&&cutover()===live.start&&emailOk(live.mailbox)&&norm(gmail.mailbox())===live.mailbox;
+ const captureReady=()=>ready()&&live.start<=now();
+ const active=()=>live.enabled&&captureReady();
  function insert(mode,a,type,p,period=0,recordId=null,eventAt=now()){
   if(!['test','live'].includes(mode)||!remoteId(a,'acct_')||!triggerDefinitions.some(x=>x.id===type))return;
-  if(mode==='live'&&(!active()||a!==live.accountId))return;
+  if(mode==='live'&&(!captureReady()||a!==live.accountId||!Number.isSafeInteger(eventAt)||eventAt<cutover()))return;
   const selected=chooseTemplate(db,type,recordId);if(!selected||selected.activatedAt&&(!Number.isFinite(eventAt)||selected.activatedAt>eventAt))return;
   const t=now(),dedupType=type==='renewal_receipt'?'payment_receipt':type,k=[mode,a,dedupType,p,period].join('|');
-  const result=db.prepare('INSERT OR IGNORE INTO billing_notice_jobs(key,mode,account_id,type,provider_id,period_end,created_at,next_at,template_id,template_version,condition_kind,min_amount,automation_id,automation_activation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(k,mode,a,type,p,period,t,t+selected.delaySeconds*1000,selected.template.id,selected.template.version,selected.conditionKind,selected.minAmount,selected.automationId,selected.activation);
+  const result=db.prepare('INSERT OR IGNORE INTO billing_notice_jobs(key,mode,account_id,type,provider_id,period_end,created_at,next_at,template_id,template_version,condition_kind,min_amount,automation_id,automation_activation,source_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(k,mode,a,type,p,period,t,t+selected.delaySeconds*1000,selected.template.id,selected.template.version,selected.conditionKind,selected.minAmount,selected.automationId,selected.activation,eventAt);
   if(result.changes){
     const {state}=db.prepare('SELECT state FROM billing_notice_jobs WHERE key=?').get(k);
     audit(db,{key:k,type},state,'Verified trigger queued',t);
@@ -82,7 +89,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
  }
  function captureStripeEvent(e,a){
   const mode=e.livemode?'live':'test',obj=e.data?.object,p=obj?.id;
-  if(mode==='live'&&(!active()||a!==live.accountId||!Number.isSafeInteger(e.created)||e.created*1000<live.start))return;
+  if(mode==='live'&&(!captureReady()||a!==live.accountId||!Number.isSafeInteger(e.created)||e.created*1000<cutover()))return;
   if(remoteId(p,'in_')){
    const record=db.prepare('SELECT id FROM stripe_billing_records WHERE mode=? AND account_id=? AND provider_id=?').get(mode,a,p);
    if(e.type==='invoice.finalized'){
@@ -106,16 +113,22 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
   }
  }
  async function liveWebhook(raw,signature){
-  if(!active())throw Error('Live billing notifications not enabled');
   const e=verifyStripeEvent(raw,signature,live.webhookSecret,now());
   if(!e.livemode)throw Error('Stripe mode mismatch');
   const a=await account('live');if(e.account&&e.account!==a)throw Error('Stripe account mismatch');
-  captureStripeEvent(e,a);return {received:true};
+  if(!Number.isSafeInteger(e.created))throw Error('Event creation time unavailable');
+  // A signed historical event is acknowledged without queueing; a new event is
+  // retained while delivery is paused, provided the cutover configuration matches.
+  if(cutover()&&e.created*1000<cutover())return {received:true};
+  const relevant=remoteId(e.data?.object?.id,'in_')||remoteId(e.data?.object?.id,'sub_');
+  if(relevant&&!captureReady())throw Error('Live intake not ready; retry after configuration');
+  if(relevant)captureStripeEvent(e,a);
+  return {received:true};
  }
  function captureAction(r,operation){
   if(!r?.provider_id||!r.account_id)return;
-  if(r.mode==='live'&&(!active()||!Number.isFinite(r.updated_at)||r.updated_at<live.start))return;
-  if(operation==='finalize'&&r.status==='open'){if(r.mode!=='live'||active())db.prepare('INSERT OR IGNORE INTO native_invoice_watch VALUES(?,?,?,?)').run(r.mode,r.account_id,r.provider_id,now());insert(r.mode,r.account_id,'invoice_request',r.provider_id,0,r.id,r.updated_at??now());}
+  if(r.mode==='live'&&(!captureReady()||!Number.isSafeInteger(r.updated_at)||r.updated_at<cutover()))return;
+  if(operation==='finalize'&&r.status==='open'){if(r.mode!=='live'||captureReady())db.prepare('INSERT OR IGNORE INTO native_invoice_watch VALUES(?,?,?,?)').run(r.mode,r.account_id,r.provider_id,now());insert(r.mode,r.account_id,'invoice_request',r.provider_id,0,r.id,r.updated_at??now());}
   if(operation==='prepare'&&r.kind==='subscription'&&r.status==='checkout_pending')insert(r.mode,r.account_id,'subscription_checkout',r.provider_id,0,r.id,r.updated_at??now());
  }
  function knownSub(mode,a,id){
@@ -152,6 +165,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
    if(j.type==='invoice_request'&&(row.kind!=='invoice'||x.status!=='open'||x.collection_method!=='send_invoice'||row.sent_at||row.send_attempt))return {skip:'Invoice no longer payable or already sent'};
    const receipt=['payment_receipt','renewal_receipt'].includes(j.type);
    if(receipt&&(x.status!=='paid'||!Number.isSafeInteger(x.status_transitions?.paid_at)||x.amount_paid<=0))return {skip:'Payment not verified as paid'};
+   if(receipt&&j.mode==='live'&&x.status_transitions.paid_at*1000<cutover())return {skip:'Payment predates cutover'};
    if(j.type==='renewal_receipt'&&x.billing_reason!=='subscription_cycle')return {skip:'Renewal payment not verified'};
    const diff=x.due_date-Math.floor(now()/1000);
    if(['invoice_due_7d','invoice_due_24h','invoice_overdue'].includes(j.type)){
@@ -205,7 +219,8 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
  async function deliver(j){
   try{
    // Never deliver a sandbox message, even if its customer email resembles a real one.
-   if(j.mode==='live'&&(!active()||j.created_at<live.start)){update(j,'held','Live delivery disabled or predates activation');return}
+   if(j.mode==='live'&&!active())return;
+   if(j.mode==='live'&&(!Number.isSafeInteger(j.source_at)||j.source_at<cutover()||j.created_at<cutover())){update(j,'held','Job predates cutover');return}
    if(!jobDefinition(db,j)){update(j,j.body?'uncertain':'skipped','Automation paused, archived or superseded');return}
    if(await account(j.mode)!==j.account_id){update(j,'blocked','Stripe account changed');return}
    const d=await context(j);
@@ -220,6 +235,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
    if(j.mode==='test'){update(j,'simulated','Verified test event; no email sent');return}
    if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='contact_preferences'").get()&&!communicationAllowed(db,d.contact.id,'email','transactional',d.contact.email)){update(j,'skipped','Communication preference suppresses email');return}
    if(j.body&&(j.contact_id!==d.contact.id||norm(j.recipient)!==norm(d.contact.email)||j.subject!==d.template.subject||j.body!==d.template.body)){update(j,'uncertain','Customer or billing details changed after delivery was reserved');return}
+   if(j.mode==='live'&&!active())return;
    // Persist exact text and recipient before the Gmail delivery reservation.
    db.prepare("UPDATE billing_notice_jobs SET state='sending',contact_id=?,recipient=?,subject=?,body=? WHERE key=?").run(d.contact.id,d.contact.email,d.template.subject,d.template.body,j.key);
    audit(db,j,'sending','Delivery reserved',now());
@@ -228,7 +244,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
   }catch{update(j,j.attempts>=4?'uncertain':'pending','Delivery or verification failed; retry uses the same message ID',Math.min(3600000,60000*2**j.attempts))}
  }
  async function scan(mode){
-  if(mode==='live'&&!active()||!cfgs[mode].configured)return;
+  if(mode==='live'&&!captureReady()||!cfgs[mode].configured)return;
   const a=await account(mode),req=transport(mode);
   const invoices=db.prepare('SELECT * FROM native_invoice_watch WHERE mode=? AND account_id=?').all(mode,a);
   for(const w of invoices){
@@ -254,13 +270,13 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
  async function tick(){
   if(busy)return;busy=true;try{
    if(now()-lastScan>3600000){lastScan=now();scanError=null;for(const mode of ['test','live'])try{await scan(mode)}catch{scanError='Subscription scan could not verify Stripe; will retry'}}
-   const jobs=db.prepare("SELECT * FROM billing_notice_jobs WHERE state IN ('pending','sending') AND next_at<=? ORDER BY created_at LIMIT 20").all(now());
+   const jobs=db.prepare("SELECT * FROM billing_notice_jobs WHERE state IN ('pending','sending') AND next_at<=? AND (mode<>'live' OR ?=1) ORDER BY created_at LIMIT 20").all(now(),active()?1:0);
    for(const j of jobs)await deliver(j);
   }finally{busy=false}
  }
  function status(){
   const sample={name:'Alex',service:'Website maintenance',amount:15000,cycle:'month',reference:'EXAMPLE-001',due:Math.floor(now()/1000)+7*DAY,paid:Math.floor(now()/1000),link:'[Secure Stripe payment link]',portal:'[Secure Stripe customer portal link]'};
-  return {active:active(),testConnected:!!cfgs.test.configured,liveConfigured:live.configured,webhookConfigured:live.webhookConfigured,portalConfigured:!!live.portal,mailConnected:!!gmail.mailbox(),mailboxMatches:!!live.mailbox&&norm(gmail.mailbox())===live.mailbox,lastScan,scanError,counts:db.prepare('SELECT mode,state,count(*) AS count FROM billing_notice_jobs GROUP BY mode,state').all(),templates:triggerDefinitions.map(t=>{const selected=chooseTemplate(db,t.id);return {...t,...renderTemplate(selected?.template||t,sample)}}),workflows:workflows(db)};
+  return {active:active(),intakeReady:captureReady(),cutoverAt:cutover(),cutoverMatches:cutover()===live.start,testConnected:!!cfgs.test.configured,liveConfigured:live.configured,webhookConfigured:live.webhookConfigured,portalConfigured:!!live.portal,mailConnected:!!gmail.mailbox(),mailboxMatches:!!live.mailbox&&norm(gmail.mailbox())===live.mailbox,lastScan,scanError,counts:db.prepare('SELECT mode,state,count(*) AS count FROM billing_notice_jobs GROUP BY mode,state').all(),templates:triggerDefinitions.map(t=>{const selected=chooseTemplate(db,t.id);return {...t,...renderTemplate(selected?.template||t,sample)}}),workflows:workflows(db)};
  }
  return {captureStripeEvent,captureAction,liveWebhook,tick,status,active};
 }
