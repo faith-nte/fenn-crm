@@ -1,0 +1,20 @@
+#!/bin/bash
+# Install as three root-owned files. The release account cannot supply a service name.
+set -euo pipefail
+cd /srv/fenn
+case "${0##*/}" in
+  preflight)
+    [[ $# == 2 && "$(readlink -e current)" == "$1" && "$2" =~ ^/srv/fenn/releases/[a-f0-9]{40}$ ]]
+    [[ -d "$2" && ! -L "$2" && -s "$2/server.mjs" && ! -e "$2/.env" && ! -e "$2/.data" ]]
+    [[ -z "$(find "$2" -type l -print -quit)" ]]
+    # Only public build files are present. Runtime settings and data are external.
+    chmod -R a+rX,go-w "$2"
+    exec /usr/bin/sudo -n -u ubuntu /opt/fenn-release/guard.py preflight ;;
+  restart)
+    [[ $# == 0 ]]
+    exec /usr/bin/sudo -n /usr/bin/systemctl restart fenn-crm.service ;;
+  verify)
+    [[ $# == 1 && "$(readlink -e current)" == "$1" ]]
+    exec /usr/bin/sudo -n -u ubuntu /opt/fenn-release/guard.py verify ;;
+  *) exit 64 ;;
+esac
