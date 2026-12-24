@@ -90,7 +90,8 @@
       <dialog id="email-dialog" aria-labelledby="email-title">
         <div class="dialog-heading"><h2 id="email-title">New email</h2><button class="outline" id="email-close" type="button">Close</button></div>
         <form id="email-form">
-          <p class="muted" id="email-from"></p>
+          <label>Send via<select id="email-method"><option value="smtp">SMTP — Default</option><option value="gmail">Connected Gmail</option></select></label>
+          <div class="mail-details"><strong id="email-from"></strong><div id="email-bcc"></div><div role="alert" id="email-error"></div></div>
           <label id="email-recipient-label" hidden>To <input id="email-recipient" readonly></label>
           <div id="email-contact-picker">
             <label>Find a contact <input id="email-contact-search" type="search" placeholder="Name or email"></label>
@@ -98,7 +99,7 @@
           </div>
           <p id="email-reply-note" class="muted" role="status"></p>
           <label>Subject <input name="subject" maxlength="200" required></label>
-          <label>Message <textarea name="body" rows="9" maxlength="20000" required></textarea></label>
+          <label>Message <textarea name="body" rows="5" maxlength="20000" required></textarea></label>
           <p id="email-compose-status" role="status"></p>
           <button class="primary" id="email-submit" type="submit">Send email</button>
         </form>
@@ -207,27 +208,33 @@
     </section>
     <section id="developer" hidden>
       <div class="section-heading"><div><h1>Developer Settings</h1>
-        <p class="muted">Gmail handles personal messages, replies and inbox sync. Automated messages use SMTP.</p>
+        <p class="muted">SMTP is the default for all email. Choose Gmail in the composer for individual messages and replies.</p>
       </div></div>
       <div class="admin-grid">
         <section class="card settings-card">
-          <h2>Email</h2>
-          <form id="smtp-form" method="post" autocomplete="off">
+          <div class="dialog-heading"><h2 id="smtp-provider">Email</h2><strong id="smtp-badge"></strong></div>
+          <dl id="smtp-summary"></dl>
+          <div id="smtp-actions" class="mail-actions" hidden>
+            <button type="button" class="outline" id="smtp-edit">Edit configuration</button>
+            <button type="button" class="outline" id="smtp-replace">Replace credentials</button>
+            <button type="button" class="outline" id="smtp-disconnect">Disconnect</button>
+          </div>
+          <form id="smtp-form" hidden method="post" autocomplete="off">
             <label>SMTP hostname<input name="host" required placeholder="smtp.example.com"></label>
             <div class="form-grid">
               <label>Encryption<select name="encryption"><option>STARTTLS</option><option>TLS</option></select></label>
               <label>Port<input type="number" name="port" required value="587"></label>
             </div>
             <p class="muted">Use STARTTLS on 587 or 2525, or TLS on 465.</p>
-            <div class="form-grid">
+            <div class="form-grid" id="smtp-credentials">
               <label>Username<input name="username" autocomplete="off"></label>
               <label>Password<input name="password" type="password" autocomplete="new-password"></label>
             </div>
-            <p class="muted">Leave both credentials blank to keep them on the same connection.</p>
+
             <label>Sender name<input name="senderName" required maxlength="100"></label>
             <label>Sender email<input type="email" name="sender" required></label>
             <label>Reply-to address<input type="email" name="replyTo" required></label>
-            <button class="primary" type="submit">Save configuration</button>
+            <button class="primary" type="submit">Save configuration</button><button type="button" id="smtp-cancel" class="outline">Cancel</button>
           </form>
         </section>
         <section class="card settings-card">
@@ -238,6 +245,7 @@
           <p class="muted">Save changes before testing. Connection checks send no mail. The test email goes only to the approved owner when enabled on the server.</p>
           <button type="button" class="outline" id="smtp-test" disabled>Send owner test email</button>
           <p role="status" id="smtp-status"></p>
+          <div class="mail-details"><strong>Connected Gmail</strong><p id="smtp-inbox"></p><div id="smtp-route"></div></div>
         </section>
       </div>
     </section>

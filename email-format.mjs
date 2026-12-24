@@ -1,3 +1,4 @@
+import {recipients} from './outbound-policy.mjs';
 export function emailAddress(value) {
   const address = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return address.length <= 254 && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,}$/i.test(address) ? address : '';
@@ -46,6 +47,8 @@ export function mimeEmail({ from, to, subject, body, messageId, replyId, referen
   const headers = [
     'From: ' + from,
     'To: ' + to,
+    ...recipients(to).bcc.map(address=>'Bcc: '+address),
+    'X-Fenn-Outbound: 1',
     'Subject: ' + subjectHeader(subject),
     'Date: ' + new Date().toUTCString(),
     'Message-ID: ' + messageId,

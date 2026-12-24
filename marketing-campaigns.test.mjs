@@ -155,7 +155,7 @@ test('approved campaign waits for SMTP and records only authenticated delivery e
     CRM_SMTP_HOSTS:'relay.example.invalid',CRM_SMTP_OWNER:'owner@example.invalid',
     CRM_SMTP_ENABLED:'1',CRM_SMTP_TEST:'1',CRM_POSTMARK_WEBHOOK_SECRET:secret};
   const mail=smtpService(db,{env,resolve:async()=>[{address:'8.8.8.8'}],createTransport:()=>({
-    verify:async()=>true,sendMail:async m=>{calls.push(m);return {accepted:[m.to.address]}}
+    verify:async()=>true,sendMail:async m=>{calls.push(m);return {accepted:m.envelope.to}}
   })});
   const sender='sender@example.invalid';
   const now=jobs()[0].next_at+100;
@@ -171,6 +171,7 @@ test('approved campaign waits for SMTP and records only authenticated delivery e
   await run();await run();
   assert.equal(calls.length,2);
   assert.equal(calls[1].to.address,'alex@example.invalid');
+  assert.deepEqual(calls[1].envelope.to,['alex@example.invalid','info@m.fenn.digital']);
   assert.equal(jobs()[0].state,'sent');
   assert.equal(db.prepare('SELECT count(*) n FROM gmail_delivery').get().n,0);
   const metrics=()=>statistics(db,{campaign:id},now).current;

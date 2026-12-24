@@ -7,7 +7,7 @@ const select=(opts,value='')=>{const s=el('select');for(const [id,name] of opts)
 const fmt=t=>{if(!t)return '—';const d=new Date(t);return Number.isFinite(+d)?d.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'—'};
 const money=(n,currency='GBP')=>n==null?'—':new Intl.NumberFormat('en-GB',{style:'currency',currency:String(currency||'GBP').toUpperCase()}).format(n/100);
 const plain=v=>new DOMParser().parseFromString(String(v??''),'text/html').body.textContent;
-export async function mountContacts(root,api){
+export async function mountContacts(root,api,compose){
  root.replaceChildren();
  const heading=el('div',undefined,'section-heading'),title=el('div');title.append(el('h1','Contacts'),el('p','Manage customers and their activity.','muted'));
  const actions=el('div',undefined,'actions'),file=input('','file');file.accept='.json,application/json';file.hidden=true;
@@ -175,6 +175,7 @@ export async function mountContacts(root,api){
      const archive=button(d.archivedAt?'Restore contact':'Archive contact',async()=>{const a=d.archivedAt?'restore':'archive',confirmText=a.toUpperCase();if(prompt('Type '+confirmText+' to confirm')!==confirmText)return;try{await api('contact-archive',{id:d.id,revision:d.revision,action:a,confirmation:confirmText});dialog.close();picked.delete(d.id);await loadLookups();await render();notice('Contact '+(a==='restore'?'restored':'archived'))}catch(e){say(e.message,true)}});content.append(archive);
     }
    }else if(tab==='Messages'){
+    if(d.emailAllowed&&compose)content.append(button('New email',()=>compose(d),'primary'));
     if(!d.emailAllowed)content.append(el('p','Email is blocked or unavailable. You can still read the conversation.','muted'));
     const l=el('a','Open unified inbox','primary');l.href='/admin/conversations?'+new URLSearchParams({contact:d.id});content.append(l);group('Conversations',d.threads,t=>{const a=el('a', (t.subject||'Conversation')+' · '+fmt(t.sentAt)+(t.unread?' · '+t.unread+' unread':''),'contact-history-item');a.href='/admin/conversations?'+new URLSearchParams({contact:d.id,thread:t.id});return a});
    }else if(tab==='Activity'){

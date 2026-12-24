@@ -62,6 +62,20 @@ export function gmailProvider(db, credentials, secret) {
   return {
     configured:oauth.configured, startAuthorization:oauth.startAuthorization, finishAuthorization:oauth.finishAuthorization,
     mailbox, findMessageId,
+    async displayName(){
+      const address=mailbox();
+      if(!address)return '';
+      try{
+        const entry=await request('/settings/sendAs/'+encodeURIComponent(address),address);
+        return entry.sendAsEmail===address?entry.displayName||'':'';
+      }catch{return ''}
+    },
+    async replies(expected,address){
+      // Read only candidate metadata. A matching sender alone cannot link a thread.
+      const query=new URLSearchParams({q:'from:'+address+' -in:sent',maxResults:'100'});
+      const list=await request('/messages?'+query,expected);
+      return list.messages||[];
+    },
     metadata:(expected, id) => request('/messages/' + encodeURIComponent(id) + '?format=metadata', expected, { allowNotFound:true }),
     thread:(expected, id) => request('/threads/' + encodeURIComponent(id) + '?format=full', expected, { allowNotFound:true }),
     send:(expected, raw, threadId) => request('/messages/send', expected, { method:'POST', body:{ raw, ...(threadId ? { threadId } : {}) } }),

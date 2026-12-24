@@ -1,6 +1,6 @@
 # SCRUM-44 — Dedicated automated email
 
-Based on release/scrum-40-43 at 72ec582. This supersedes Gmail delivery references in prior automation runbooks. The Gmail OAuth account handles personal sends, replies and linked inbox sync. No Gmail credential or API is used to submit automated messages. The existing Gmail reservation table is checked locally to prevent duplicate sends during cutover.
+Based on release/scrum-40-43 at 72ec582. This supersedes Gmail delivery references in prior automation runbooks. SMTP defaults for every CRM send. Gmail handles inbox sync and explicit manual sends or replies only. No Gmail credential or API is used to submit automated messages. The existing Gmail reservation table is checked locally to prevent duplicate sends during cutover.
 
 ## Setup and release
 
@@ -21,3 +21,19 @@ Based on release/scrum-40-43 at 72ec582. This supersedes Gmail delivery referenc
 ## Optional Postmark evidence
 
 Set CRM_POSTMARK_WEBHOOK_SECRET to a separate high-entropy secret of at least 32 characters and configure Postmark HTTPS webhooks at `/smtp/postmark` with HTTP Basic user `fenn` and that secret. Ensure proxies redact authorization. The SMTP header X-PM-Metadata-fenn carries an opaque correlation token. Only matching accepted submissions contribute Delivery, Bounce, SpamComplaint, Open or Click flags. Repeated events count once. Never enable tracking without the required consent. Test submissions are excluded. Missing evidence stays unknown, so incomplete coverage can leave aggregate rates unavailable. The existing marketing_provider_outcomes integration remains available for reconciled provider data, including unsubscribe evidence.
+
+## Default routing and recovery (24 December 2026)
+
+The composer defaults to SMTP on every open. A failed attempt never switches providers. CRM campaigns, sequences, workflows, Webcare, billing and booking notifications retain their existing queues, gates and job IDs. The SMTP and Gmail delivery ledgers reserve manual requests. The policy fixes one archive copy to info@m.fenn.digital, omitted as a separate recipient if already the destination. SMTP carries it only in the envelope. Gmail processes the Bcc field on API submission. Google Calendar attendee invitations and external Stripe-generated messages are separate provider operations outside the CRM mail transports.
+
+### Before release
+
+1. Review #11 first and preserve its ancestry. Follow [release controls](release.md). Require CI and owner review, then separate approval for the exact merged main SHA. Pause workers and take a verified consistent SQLite backup plus the application, settings and encryption keys. Record the previous release SHA. Keep all delivery flags off.
+2. Use the approved main release workflow only after its environment protections are verified. Startup adds smtp_evidence and smtp_history. No old credential, message or workflow is rewritten. Verify health, integrity, foreign keys, preserved counts, one scheduler and blocked delivery. Old verified configurations can lack historical test times. Never infer a time from deployment.
+3. Verify the BCC mailbox is private and authorised for customer and billing data. Compare Reply-To with the connected Gmail mailbox. If different, independently prove forwarding and retention of Message-ID and References with a separately authorised owner test. Only then pin CRM_SMTP_VERIFIED_ROUTE to the exact lower-case pair reply-address->gmail-address in server configuration. A changed pair fails closed. No test is authorised by release. Confirm the approved owner contact is unique before an owner test.
+4. Verification alone does not unlock delivery. CRM_SMTP_MANUAL=1 allows manual use after verification, owner test and route checks while automation remains off. CRM_SMTP_ENABLED=1 also permits manual use and still requires the existing per-module gates and approvals for automation. Reconcile queued and uncertain attempts before any separately approved activation. Check sender pins and Stripe overlap. Never repeat a partial acceptance automatically.
+5. Refresh the contact conversation to discover Gmail replies by sender and In-Reply-To or References. Discovery checks the latest 100 sender matches. Rewritten identifiers or replies without references may need reconciliation. Gmail display name depends on authorised send-as metadata. Verify actual From, archive receipt, BCC privacy and reply linkage at both providers before customer use.
+
+### Rollback
+
+Stop workers, block manual sends and disable all delivery flags. Use the approved release recovery procedure to restore the recorded application and matching configuration. Keep the current database and both reservation ledgers. Do not drop additive tables or replay pending sends. Older code may lack BCC and send via Gmail. Keep sending blocked until reconciliation. Check health, counts, foreign keys and duplicate history. Restore a verified backup only for proven database damage after preserving later writes and obtaining approval.

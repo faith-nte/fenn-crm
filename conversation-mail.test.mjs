@@ -49,10 +49,11 @@ test('Gmail replies keep the verified thread, avoid repeat sends, and sync only 
   });
   assert.deepEqual(await mail.reply(first,'original','old-email'), { canReply:true,subject:'Earlier subject' });
   await assert.rejects(mail.reply(second,'original','old-email'), /Conversation not found/);
-  const input = { requestId:'f89a2d95-84f0-466a-aae2-22e9626839d1',contactId:first,conversationId:'original',
+  const input = { method:'gmail',requestId:'f89a2d95-84f0-466a-aae2-22e9626839d1',contactId:first,conversationId:'original',
     replyTo:'old-email',subject:'Earlier subject',body:'A CRM reply' };
   assert.deepEqual(await mail.send(input), { conversationId:'original' });
   assert.match(sentRaw, /\r\nIn-Reply-To: <prior@example\.com>\r\n/);
+  assert.equal(sentRaw.match(/^Bcc: info@m\.fenn\.digital\r?$/gm)?.length,1);
   assert.match(sentRaw, /\r\nTo: one@example\.com\r\n/);
   assert.deepEqual(await mail.send(input), { conversationId:'original' });
   assert.equal(attempts,1);
@@ -76,7 +77,7 @@ test('an ambiguous Gmail send is reconciled without sending twice', async (conte
     findMessageId:async () => delivered ? { id:'accepted',threadId:'sent-thread' } : null,
     send:async () => { attempts++; throw new Error('Network ended before Gmail responded'); },
   });
-  const input = { requestId:'f89a2d95-84f0-466a-aae2-22e9626839d2',contactId,subject:'Hello',body:'A CRM email' };
+  const input = { method:'gmail',requestId:'f89a2d95-84f0-466a-aae2-22e9626839d2',contactId,subject:'Hello',body:'A CRM email' };
   await assert.rejects(mail.send(input), /has not confirmed delivery/);
   await assert.rejects(mail.send(input), /has not been confirmed/);
   delivered = true;
@@ -90,7 +91,7 @@ test('verified recipient and sender changed after automation verification are bl
  importContacts(db,[{id:'synthetic',firstName:'Synthetic',email:'new@example.invalid'}]);
  const contactId=db.prepare('SELECT id FROM contacts').get().id;
  let attempts=0;const mail=conversationMail(db,{mailbox:()=> 'owner@example.invalid',send:async()=>{attempts++;throw Error('Unexpected transport')}});
- const m={requestId:'f89a2d95-84f0-466a-aae2-22e9626839d3',contactId,subject:'Synthetic',body:'Test',expectedRecipient:'old@example.invalid',expectedMailbox:'owner@example.invalid'};
+ const m={method:'gmail',requestId:'f89a2d95-84f0-466a-aae2-22e9626839d3',contactId,subject:'Synthetic',body:'Test',expectedRecipient:'old@example.invalid',expectedMailbox:'owner@example.invalid'};
  await assert.rejects(mail.send(m),/recipient changed/);
  await assert.rejects(mail.send({...m,expectedRecipient:'new@example.invalid',expectedMailbox:'other@example.invalid'}),/sender changed/);
  assert.equal(attempts,0);

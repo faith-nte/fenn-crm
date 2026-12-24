@@ -486,3 +486,19 @@ button.billing-notice-template{display:flex;flex-direction:column;text-align:lef
 .contact-field {min-width:0}
 .contact-editor,.contact-profile-content,.contact-controls {min-width:0}
 .contact-profile-dialog .contact-controls {align-items:center}
+
+/* Email delivery */
+#smtp-summary {display:grid;grid-template-columns: minmax(6rem, 32%) minmax(0,1fr);margin:0 0 1rem}
+#smtp-summary > * {border-top:1px solid var(--line);margin:0;padding:.62rem 0;overflow-wrap:anywhere;font-size:.9rem}
+#smtp-summary dt {color:var(--muted);padding-right:.4rem}
+#smtp-badge {padding:.35rem .7rem;border-radius:2rem;background:#fff0ce;color:#734513;font-size:.82rem}
+#smtp-badge.verified {background:#d8f5e6;color:#15593c}
+#smtp-provider {margin:0;overflow-wrap:anywhere}
+#developer .dialog-heading {margin-bottom:1rem;gap:.5rem;flex-wrap:wrap}
+.mail-details {border:1px solid var(--line);border-radius:10px;padding:.9rem;overflow-wrap:anywhere;font-size:.9rem;line-height:1.55;margin:.75rem 0}
+.mail-actions {display:flex;flex-wrap:wrap;gap:.5rem}
+#smtp-disconnect {color:#b44739}
+#smtp-form {margin-top:1rem}
+#smtp-form[hidden],#smtp-actions[hidden],#smtp-credentials[hidden] {display:none}
+#email-dialog {max-height:94dvh;overflow:auto}
+#email-dialog select {min-width:0;width:100%}

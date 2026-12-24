@@ -68,8 +68,8 @@ const googleCredentials = {
 };
 const google = googleCalendar(db, googleCredentials, localSecret('calendar-encryption-key'));
 const gmail = gmailProvider(db, googleCredentials, localSecret('gmail-encryption-key'));
-const email = conversationMail(db, gmail);
-const smtp = smtpService(db,{demo});
+const smtp = smtpService(db,{demo,inbox:gmail.mailbox});
+const email = conversationMail(db, gmail, smtp);
 migrateBillingNotifications(db);
 migrateOutbox(db);
 migrateCrmAutomation(db);
@@ -201,6 +201,7 @@ const server = createServer(async (request, response) => {
       const data=await input(request);
       try{
         if(data.action==='save')return json(response,smtp.save(data));
+        if(data.action==='disconnect'&&data.confirmation==='DISCONNECT')return json(response,smtp.disconnect());
         if(data.action==='verify')return json(response,await smtp.verify());
         if(data.action==='test')return json(response,await smtp.ownerTest(data));
         throw new BookingError(400,'Unknown SMTP action.');
@@ -306,7 +307,7 @@ const server = createServer(async (request, response) => {
       });
       if (path === '/admin/api/google-calendars') return json(response, await google.list());
       if (path === '/admin/api/subscriptions') return json(response, subscriptionEditor.overlayImported(listSubscriptions(db)));
-      if (path === '/admin/api/email/settings') return json(response, { configured:gmail.configured, mailbox:gmail.mailbox() });
+      if (path === '/admin/api/email/settings') return json(response, { configured:gmail.configured, mailbox:gmail.mailbox(), gmailName:await gmail.displayName(), smtp:smtp.status() });
       if (path === '/admin/api/email/reply') return json(response, await email.reply(
         url.searchParams.get('contact') ?? '', url.searchParams.get('conversation') ?? '', url.searchParams.get('message') ?? '',
       ));

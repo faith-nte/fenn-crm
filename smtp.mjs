@@ -1,3 +1,5 @@
+import {atomic} from './store.mjs';
+import {auditMailbox,recipients} from './outbound-policy.mjs';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {lookup} from 'node:dns/promises';
 import ipaddr from 'ipaddr.js';
@@ -26,7 +28,7 @@ function unlock(row,key){
   }catch{fail('Cannot unlock SMTP credentials. Check the server key.')}
 }
 
-export function smtpService(db,{env=process.env,demo=false,resolve=lookup,createTransport=nodemailer.createTransport}={}){
+export function smtpService(db,{env=process.env,demo=false,inbox,resolve=lookup,createTransport=nodemailer.createTransport}={}){
   db.exec(`CREATE TABLE IF NOT EXISTS smtp_config(
     id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT UNIQUE, settings TEXT, secret BLOB,
     verified INTEGER DEFAULT 0, tested INTEGER DEFAULT 0, status TEXT);
@@ -36,6 +38,8 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
     CREATE TABLE IF NOT EXISTS smtp_outcomes(
     send_id TEXT PRIMARY KEY, delivered INTEGER,bounced INTEGER,unsubscribed INTEGER,
     complaints INTEGER,opened INTEGER,clicked INTEGER);`);
+  db.exec(`CREATE TABLE IF NOT EXISTS smtp_evidence(revision TEXT PRIMARY KEY,verified_at INTEGER,tested_at INTEGER);
+    CREATE TABLE IF NOT EXISTS smtp_history(token TEXT PRIMARY KEY,conversation_id TEXT,message_id TEXT,recipient TEXT,sender TEXT)`);
   const key=Buffer.from(env.CRM_SMTP_KEY||'','base64');
   const owner=normalize(env.CRM_SMTP_OWNER);
   const hosts=(env.CRM_SMTP_HOSTS||'').split(',').map(normalize).filter(Boolean);
@@ -54,10 +58,20 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
       if(!error&&!row.verified)error=row.status;
     }
     const testEnabled=!error&&env.CRM_SMTP_TEST==='1'&&address(owner);
-    const ready=!error&&!!row.tested&&env.CRM_SMTP_ENABLED==='1';
-    return {...settings,stored:!!row,testEnabled,ready,connection:error||row.status,
+    const mailbox=normalize(inbox?.());
+    const routeOK=!inbox||!!mailbox&&(settings.replyTo===mailbox||
+      env.CRM_SMTP_VERIFIED_ROUTE===settings.replyTo+'->'+mailbox);
+    const routeError=!row||routeOK?'':'Match Reply-To to the synced Gmail address or verify forwarding before sending.';
+    const ready=!error&&!!row.tested&&routeOK&&env.CRM_SMTP_ENABLED==='1';
+    const evidence=row&&db.prepare('SELECT * FROM smtp_evidence WHERE revision=?').get(row.revision);
+    const provider=settings.host==='smtp-relay.brevo.com'?'Brevo':settings.host;
+    const loginMask=row?'••••••••':'';
+    const verified=!!row?.verified&&!error;
+    const manualReady=verified&&routeOK&&!!row.tested&&(ready||env.CRM_SMTP_MANUAL==='1');
+    return {...settings,mailbox,provider,loginMask,manualReady,verified,routeError,defaultMethod:'smtp',bcc:auditMailbox,
+      verifiedAt:evidence?.verified_at,testedAt:evidence?.tested_at,stored:!!row,testEnabled,ready,connection:error||row.status,
       delivery:ready?'SMTP enabled. Individual delivery controls still apply.':
-        'Automated email blocked. '+(error||(!row.tested?'Complete an approved owner test.':'Server activation required.'))};
+        'Automated email blocked. '+(error||routeError||(!row.tested?'Complete an approved owner test.':'Server activation required.'))};
   }
   function save(input){
     if(key.length!==32)fail('Configure a 32-byte SMTP encryption key on the server.');
@@ -67,12 +81,15 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
     if(!(encryption==='TLS'&&port===465 || encryption==='STARTTLS'&&[587,2525].includes(port)))
       fail('Use TLS on 465 or required STARTTLS on 587 or 2525.');
     if(!clean(senderName,100)||!address(sender)||!address(replyTo))fail('Check sender name, sender address and reply-to.');
+    if(current()&&!input.replace&&(input.username||input.password))fail('Confirm credential replacement first.');
+    if(input.replace&&(!input.username||!input.password))fail('Enter both replacement credentials.');
     let {username,password}=input;
     const row=current();
     if(!username&&!password&&row&&['host','port','encryption'].every(k=>JSON.parse(row.settings)[k]===input[k]))
       ({username,password}=unlock(row,key));
     if(!clean(username,512)||!clean(password,2048))fail('Enter both credentials when setting or changing the SMTP connection.');
     const settings=JSON.stringify({host,port,encryption,senderName,sender,replyTo});
+    if(row?.settings===settings&&!input.replace)return status();
     db.prepare("INSERT OR REPLACE INTO smtp_config(id,revision,settings,secret,status) VALUES(1,?,?,?,'Saved. Test the connection.')")
       .run(randomUUID(),settings,seal({username,password},key,settings));
     return status();
@@ -104,17 +121,18 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
       fail(status().connection);
     }
     record(row,'Connection verified.',1);
+    db.prepare('INSERT INTO smtp_evidence(revision,verified_at) VALUES(?,?) ON CONFLICT(revision) DO UPDATE SET verified_at=excluded.verified_at').run(row.revision,Date.now());
     return status();
   }
-  async function send({requestId,contactId,expectedRecipient,expectedMailbox,category='transactional',subject,body,sendId=requestId},test=false){
+  async function send({requestId,contactId,expectedRecipient,expectedMailbox,category='transactional',subject,body,sendId=requestId,conversationId="",original},test=false,manual=false){
     const row=current(), config=status(), to=normalize(expectedRecipient);
-    if(!(test?config.testEnabled&&to===owner:config.ready))fail('SMTP blocked. Check Developer Settings → Email.');
+    if(!(test?config.testEnabled&&to===owner:manual?config.manualReady:config.ready))fail('SMTP blocked. Check Developer Settings → Email.');
     if(!address(to)||normalize(expectedMailbox)!==config.sender||!clean(subject,998)||!clean(requestId,256))
       fail('Invalid SMTP message or sender mismatch.');
-    const fingerprint=digest(JSON.stringify([contactId,to,config.sender,subject,body])).toString('hex');
+    const fingerprint=digest(JSON.stringify([contactId,to,config.sender,subject,body,...(manual?[conversationId,original?.internetId]:[])])).toString('hex');
     const prior=db.prepare('SELECT * FROM smtp_delivery WHERE request_id=?').get(requestId);
     if(prior){
-      if(prior.state==='accepted'&&prior.fingerprint===fingerprint)return {accepted:true};
+      if(prior.state==='accepted'&&prior.fingerprint===fingerprint)return {accepted:true,conversationId:db.prepare('SELECT conversation_id FROM smtp_history WHERE token=?').get(prior.token)?.conversation_id};
       fail('SMTP reservation requires review before retry.');
     }
     // Never replay a pre-cutover Gmail reservation on a different provider.
@@ -125,16 +143,26 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
       fail('SMTP unavailable.');
     }
     const latest=status();
-    if(!(test?latest.testEnabled:latest.ready))fail('SMTP disabled during delivery.');
+    if(current()?.revision!==row.revision)fail('Reservation or sender changed.');
+    if(!(test?latest.testEnabled:manual?latest.manualReady:latest.ready))fail('SMTP disabled during delivery.');
     if(!communicationAllowed(db,contactId,'email',category,to))fail('Communication policy blocks delivery.');
+    if(conversationId&&!db.prepare('SELECT 1 FROM conversations WHERE id=? AND contact_id=?').get(conversationId,contactId))fail('Conversation mismatch.');
     const token=randomUUID();
-    db.prepare("INSERT INTO smtp_delivery VALUES(?,?,?,?,'reserved',?)").run(requestId,fingerprint,token,test?null:sendId,Date.now());
+    const messageId='<'+token+'@'+config.sender.split('@')[1]+'>';
+    const {bcc}=recipients(to), envelope={from:config.sender,to:[to,...bcc]};
+    atomic(db,()=>{
+      if(db.prepare('SELECT 1 FROM gmail_delivery WHERE request_id=?').get(requestId))fail('Legacy delivery requires reconciliation.');
+      const reservation=db.prepare("INSERT OR IGNORE INTO smtp_delivery VALUES(?,?,?,?,'reserved',?)")
+        .run(requestId,fingerprint,token,test?null:sendId,Date.now());
+      if(!reservation.changes)fail('SMTP reservation requires review before retry.');
+    });
     let result;
     try{
       result=await client.sendMail({from:{name:config.senderName,address:config.sender},to:{address:to},replyTo:config.replyTo,
-        subject,text:body,messageId:'<'+token+'@'+config.sender.split('@')[1]+'>',
-        headers:env.CRM_POSTMARK_WEBHOOK_SECRET?{'X-PM-Metadata-fenn':token}:{}});
-      if(result.accepted?.length!==1||normalize(result.accepted[0])!==to)throw Error();
+        subject,text:body,messageId,envelope,inReplyTo:original?.internetId,
+        references:original?[...new Set([...original.references,original.internetId])].slice(-12):undefined,
+        headers:{'X-Fenn-Outbound':'1',...(env.CRM_POSTMARK_WEBHOOK_SECRET?{'X-PM-Metadata-fenn':token}:{})}});
+      if(!envelope.to.every(address=>result.accepted?.map(normalize).includes(address)))throw Error();
     }catch(e){
       // A lost final DATA response is ambiguous. Only release known non-submissions.
       const rejected=e.responseCode>=400&&e.responseCode<600||['EAUTH','EDNS','ETLS'].includes(e.code)||e.code==='ECONNREFUSED';
@@ -144,11 +172,23 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
       else record(row,rejected?'SMTP rejected submission. Check connection and sender.':'SMTP acceptance unknown. Review before retry.');
       fail('SMTP submission failed or unconfirmed.');
     }
-    db.prepare("UPDATE smtp_delivery SET state='accepted' WHERE token=?").run(token);
-    // An in-flight success must not re-enable a connection blocked by another worker.
-    db.prepare(`UPDATE smtp_config SET status='Last submission accepted by SMTP.',
-      tested=max(tested,?) WHERE revision=? AND verified=1`).run(Number(test),row.revision);
-    return {accepted:true};
+    return atomic(db,()=>{
+      db.prepare("UPDATE smtp_delivery SET state='accepted' WHERE token=?").run(token);
+      if(test)db.prepare('INSERT INTO smtp_evidence(revision,tested_at) VALUES(?,?) ON CONFLICT(revision) DO UPDATE SET tested_at=excluded.tested_at').run(row.revision,Date.now());
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'").get()){
+        conversationId ||= 'smtp-'+token;
+        const id='smtp-mail-'+token;
+        db.prepare('INSERT OR IGNORE INTO conversations(id,contact_id) VALUES(?,?)').run(conversationId,contactId);
+        db.prepare(`INSERT INTO conversation_messages(id,conversation_id,sent_at,channel,direction,status,subject,body,content_type,attachments)
+          VALUES(?,?,?,'TYPE_EMAIL','outbound','sent',?,?,'text/plain','[]')`).run(id,conversationId,Date.now(),subject,body);
+        db.prepare('INSERT INTO conversation_email_links(message_id,internet_id) VALUES(?,?)').run(id,messageId);
+        db.prepare('INSERT INTO smtp_history VALUES(?,?,?,?,?)').run(token,conversationId,id,to,config.sender);
+      }
+      // An in-flight success must not re-enable a connection blocked by another worker.
+      db.prepare(`UPDATE smtp_config SET status='Last submission accepted by SMTP.',
+        tested=max(tested,?) WHERE revision=? AND verified=1`).run(Number(test),row.revision);
+      return {accepted:true,conversationId};
+    });
   }
   async function ownerTest({confirmation,requestId}){
     if(!status().testEnabled||confirmation!=='SEND TEST'||typeof requestId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId))fail('Owner test unavailable or unconfirmed.');
@@ -158,7 +198,9 @@ export function smtpService(db,{env=process.env,demo=false,resolve=lookup,create
       subject:'Fenn CRM SMTP test',body:'This is the approved owner test from Fenn CRM.'},true);
     return status();
   }
-  return {save,status,verify,ownerTest,send:message=>send(message),mailbox:()=>status().ready?status().sender:''};
+  return {save,status,verify,ownerTest,
+    disconnect(){db.exec('DELETE FROM smtp_config');return status()},
+    manual:message=>send(message,false,true),send:message=>send(message),mailbox:()=>status().ready?status().sender:''};
 }
 
 export function postmarkEvent(db,authorization,event,secret=process.env.CRM_POSTMARK_WEBHOOK_SECRET){

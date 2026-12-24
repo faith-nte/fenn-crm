@@ -25,7 +25,7 @@ function fixture(t){
   const mock={ip:'8.8.8.8',async verify(){return true},async sendMail(m){
     calls.push(m);
     if(mock.error)throw mock.error;
-    return {accepted:[m.to.address]};
+    return {accepted:m.envelope.to};
   }};
   const start=()=>smtpService(db,{env,resolve:async()=>[{address:mock.ip}],createTransport:o=>{options.push(o);return mock}});
   const smtp=start();
@@ -74,7 +74,7 @@ test('allowlist, TLS modes, DNS pinning and redacted connection failures',async 
   assert.equal(options[0].forceAuth,true);
   assert.equal(options[0].secure,false);
   assert.equal(options[0].tls.rejectUnauthorized,true);
-  smtp.save({...settings,port:465,encryption:'TLS'});
+  smtp.save({...settings,replace:true,port:465,encryption:'TLS'});
   mock.verify=async()=>{throw Error(settings.password)};
   await assert.rejects(smtp.verify(),e=>!e.message.includes(settings.password));
   assert.equal(options[1].secure,true);

@@ -32,7 +32,11 @@ function textFromValue(value) {
   return html.body.textContent.trim();
 }
 
-async function contactsPage(){await mountContacts(el('contact-management-root'),api)}
+async function contactsPage(){let composer;
+  await mountContacts(el('contact-management-root'),api,async contact=>{
+    try{composer??=await setupInboxEmail();await composer.open(contact)}
+    catch(e){alert(e.message)}
+  })}
 
 async function calendarPage() {
   const settings = await api('settings');
@@ -198,17 +202,30 @@ function renderMessage(message, reply) {
 }
 
 async function setupInboxEmail() {
-  const { configured, mailbox } = await api('email/settings');
+  const { configured, mailbox, gmailName, smtp } = await api('email/settings');
   const connect = el('gmail-connect');
   connect.hidden = !configured;
   if (mailbox) connect.textContent = 'Reconnect Gmail';
-  el('email-account-status').textContent = mailbox ? 'Gmail · ' + mailbox : 'Connect Gmail to send and reply from the inbox.';
+  el('email-account-status').textContent = mailbox ? 'Gmail · ' + mailbox : 'Connect Gmail to sync replies.';
   if (new URLSearchParams(location.search).get('gmail') === 'failed') {
     status('email-sync-status', 'Gmail could not be connected. Enable the Gmail API in Google Cloud and allow the requested access.', true);
   }
-  if (!mailbox) return null;
+  const method=el('email-method');
+  method.options[1].disabled=!mailbox;
+  el('email-bcc').textContent='Automatic BCC · '+smtp.bcc;
+  function showSender(){
+    const relay=method.value==='smtp';
+    const address=relay?smtp.sender:mailbox;
+    const name=relay?smtp.senderName:gmailName;
+    el('email-from').textContent='From · '+[name,address].filter(Boolean).join(' · ');
+    const blocked=relay&&!smtp.manualReady;
+    status('email-error',blocked?'SMTP unavailable. '+(smtp.routeError||smtp.delivery)+(mailbox?' You can select Gmail manually.':''):'',blocked);
+    submit.disabled=blocked||sending||!!draft?.checking;
+  }
+  method.onchange=showSender;
 
   const dialog = el('email-dialog');
+  document.body.append(dialog);
   const form = el('email-form');
   const submit = el('email-submit');
   const close = el('email-close');
@@ -253,20 +270,21 @@ async function setupInboxEmail() {
       status('email-compose-status', 'Choose the contact to email.', true);
       return;
     }
-    sending = true;
+    if(method.value==='smtp'&&!smtp.manualReady)return showSender();
+    sending = method.disabled = true;
     submit.disabled = close.disabled = true;
-    status('email-compose-status', 'Sending through Gmail…');
+    status('email-compose-status', 'Sending email…');
     try {
       const result = await api('email/send', {
-        requestId:draft.requestId, contactId, conversationId:draft.conversationId, replyTo:draft.replyTo,
+        method:method.value, expectedMailbox:method.value==='smtp'?smtp.sender:mailbox, requestId:draft.requestId, contactId, conversationId:draft.conversationId, replyTo:draft.replyTo,
         subject:subject.value, body:form.elements.body.value,
       });
       location.assign('/admin/conversations?' + new URLSearchParams({ thread:result.conversationId, sent:'yes' }));
     } catch (error) {
       status('email-compose-status', error.message, true);
     } finally {
-      sending = false;
-      submit.disabled = close.disabled = false;
+      sending = method.disabled = close.disabled = false;
+      showSender();
     }
   };
 
@@ -283,7 +301,8 @@ async function setupInboxEmail() {
     el('email-contact-picker').hidden = Boolean(contact);
     select.required = !contact;
     el('email-title').textContent = message ? 'Reply to email' : 'New email';
-    el('email-from').textContent = 'From ' + mailbox;
+    method.value='smtp';
+    showSender();
     status('email-reply-note', '');
     status('email-compose-status', '');
     if (!contact) select.replaceChildren(new Option('Loading contacts…', ''));
@@ -291,7 +310,8 @@ async function setupInboxEmail() {
     if (!contact) await loadContacts(openDraft);
     if (!message) return;
     submit.disabled = true;
-    status('email-reply-note', 'Looking for the original email in Gmail…');
+    draft.checking=true;
+    status('email-reply-note', 'Checking the original email…');
     try {
       const original = await api('email/reply?' + new URLSearchParams({ contact:contact.id, conversation:conversationId, message:message.id }));
       if (draft !== openDraft) return;
@@ -299,13 +319,13 @@ async function setupInboxEmail() {
         subject.value = original.subject;
         subject.readOnly = true;
         draft.replyTo = message.id;
-        status('email-reply-note', 'This reply will stay in the original Gmail thread.');
+        status('email-reply-note', 'This reply will stay in the original email thread.');
       } else {
         el('email-title').textContent = 'New email';
         subject.value = message.subject && (/^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject);
         status('email-reply-note', 'The original email could not be matched in Gmail. Sending will start a new email.');
       }
-      submit.disabled = false;
+      draft.checking=false;showSender();
     } catch (error) {
       if (draft === openDraft) status('email-reply-note', error.message, true);
     }
@@ -314,7 +334,7 @@ async function setupInboxEmail() {
   const compose = el('email-compose');
   compose.hidden = false;
   compose.onclick = () => open();
-  return { open };
+  return { open,mailbox };
 }
 
 async function conversationsPage() {
@@ -323,7 +343,7 @@ async function conversationsPage() {
   const contact = params.get('contact') ?? '';
   const offset = params.get('offset') ?? '';
   el('conversation-search').value = search;
-  if (params.get('sent') === 'yes') status('email-sync-status', 'Email sent via Gmail.');
+  if (params.get('sent') === 'yes') status('email-sync-status', 'Email sent.');
   const emailSettings = setupInboxEmail().catch((error) => {
     status('email-sync-status', error.message, true);
     return null;
@@ -402,7 +422,7 @@ async function conversationsPage() {
       messages.prepend(...thread.messages.map((message) => renderMessage(message, reply)));
       if(initial&&thread.messages.length){const newest=thread.messages.at(-1);await api('conversation-read',{conversationId:selected,messageId:newest.id});const selectedLink=el('conversation-inbox').querySelector('a[aria-current=true]');if(selectedLink){const d=selectedLink.querySelector('.thread-summary');if(d)d.textContent=d.textContent.replace(/^● [0-9]+ unread · /,'')}}
       compose.hidden = !reply;
-      refresh.hidden = !email;
+      refresh.hidden = !email?.mailbox;
       nextOffset = thread.nextOffset;
       older.hidden = nextOffset === null;
       status('thread-status', messages.children.length ? '' : 'No messages in this conversation.');
@@ -1113,6 +1133,24 @@ async function automationPage(){
 async function developerPage(){
   const form=el('smtp-form'), verify=el('smtp-verify'), test=el('smtp-test');
   const endpoint='developer/email';
+  let saved,replace=false;
+  const when=t=>t?new Date(t).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'No recorded time';
+  function edit(credentials){
+    replace=credentials;
+    el('smtp-credentials').hidden=!credentials;
+    form.hidden=false;
+    el('smtp-actions').hidden=true;
+    form.elements.host.readOnly=form.elements.port.readOnly=!credentials;
+    form.elements.encryption.disabled=!credentials;
+    form.elements.username.required=form.elements.password.required=credentials;
+    el('smtp-cancel').hidden=!saved.stored;
+  }
+  el('smtp-edit').onclick=()=>edit(false);
+  el('smtp-replace').onclick=()=>edit(true);
+  el('smtp-cancel').onclick=()=>render(saved);
+  el('smtp-disconnect').onclick=()=>{
+    if(confirm('Remove the saved SMTP connection and stop SMTP sends?'))run({action:'disconnect',confirmation:'DISCONNECT'});
+  };
   function render(data){
     for(const name of ['host','port','encryption','senderName','sender','replyTo']){
       if(data[name]!==undefined)form.elements[name].value=data[name];
@@ -1121,30 +1159,53 @@ async function developerPage(){
       form.elements[name].value='';
       form.elements[name].placeholder=data.stored?'Stored securely':'';
     }
+    saved=data;
+    form.hidden=data.stored;
+    el('smtp-actions').hidden=!data.stored;
+    el('smtp-edit').disabled=el('smtp-replace').disabled=el('smtp-disconnect').disabled=false;
+    if(!data.stored){form.reset();edit(true)}
+    el('smtp-provider').textContent=data.stored?data.provider+' SMTP':'Add SMTP connection';
+    const badge=el('smtp-badge');
+    badge.textContent=data.verified?'Connected':!data.stored?'Not configured':/failed/i.test(data.connection)?'Failed':'Unverified';
+    badge.classList.toggle('verified',!!data.verified);
+    const list=el('smtp-summary');list.replaceChildren();
+    const rows=[['Default sender','SMTP'],['Automatic BCC',data.bcc]];
+    if(data.stored)rows.push(['Hostname',data.host],['Security',data.port+' · '+data.encryption],
+      ['Username',data.loginMask],['Password','••••••••'],['From',data.senderName+' · '+data.sender],
+      ['Reply-To',data.replyTo],['Last verified',when(data.verifiedAt)],['Last owner test',when(data.testedAt)]);
+    for(const [key,value] of rows){
+      const dt=document.createElement('dt'),dd=document.createElement('dd');
+      dt.textContent=key;dd.textContent=value;list.append(dt,dd);
+    }
+    el('smtp-inbox').textContent=data.mailbox?data.mailbox+' · Inbox sync, manual emails and replies':'No account connected';
+    status('smtp-route',data.routeError||(data.stored?'Reply routing configured.':''),!!data.routeError);
     status('smtp-connection',data.connection);
     status('smtp-delivery',data.delivery,!data.ready);
     verify.disabled=!data.stored;
     test.disabled=!data.testEnabled;
   }
   async function run(data){
-    const fields=[...form.elements,verify,test];
+    const fields=[...form.elements,verify,test,el('smtp-edit'),el('smtp-replace'),el('smtp-disconnect')];
     fields.forEach(field=>field.disabled=true);
     status('smtp-status','Working…');
     try{
       const result=await api(endpoint,data);
       render(result);
-      status('smtp-status',({save:'Configuration saved.',verify:'Connection verified.',test:'SMTP accepted the owner test. Check the owner inbox.'})[data.action]);
+      status('smtp-status',({disconnect:'SMTP disconnected.',save:'Configuration saved.',verify:'Connection verified.',test:'SMTP accepted the owner test. Check the owner inbox.'})[data.action]);
     }catch(error){
       status('smtp-status',error.message,true);
       if(data.action!=='save')render(await api(endpoint));
     }finally{
       for(const field of form.elements)field.disabled=false;
+      form.elements.encryption.disabled=!replace;
     }
   }
   form.onsubmit=event=>{
     event.preventDefault();
     const values=Object.fromEntries(new FormData(form));
-    run({...values,port:Number(values.port),action:'save'});
+    if(saved.stored&&replace&&!confirm('Replace credentials and reset verification?'))return;
+    if(!replace){delete values.username;delete values.password}
+    run({...values,encryption:form.elements.encryption.value,replace,port:Number(values.port),action:'save'});
   };
   form.oninput=()=>{verify.disabled=test.disabled=true;status('smtp-status','Save changes before testing.')};
   form.elements.encryption.onchange=()=>{form.elements.port.value=form.elements.encryption.value==='TLS'?465:587};
