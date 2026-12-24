@@ -1,0 +1,102 @@
+import {migrateContacts,contactDetail} from './contact-management.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openStore,atomic} from './store.mjs';
+import {migrateGrowth,recordMarketingPermission,createOpportunity} from './growth.mjs';
+import {migrateBilling} from './stripe-billing.mjs';
+import {migrateBillingNotifications} from './billing-notifications.mjs';
+import {migrateOutbox,worker} from './native-outbox.mjs';
+import {migrateCrmAutomation,crmEventHandlers,approveCrmJob,runCrmAutomation} from './crm-automation.mjs';
+import {migratePreferences,preferences,setPreferences,communicationAllowed} from './communication-policy.mjs';
+import {migrateGraphs,graphOperation,graphWorkspace,graphHandlers,reconcileGraphFailures} from './workflow-graphs.mjs';
+import {saveTemplate} from './marketing-automation.mjs';
+function fixture(t){
+ const dir=mkdtempSync(join(tmpdir(),'fenn-graph-'));let db=openStore(dir),clock=Date.now()+1000;
+ const migrate=()=>{migrateGrowth(db);migrateBilling(db);migrateBillingNotifications(db);migrateOutbox(db);migrateCrmAutomation(db);migratePreferences(db);migrateGraphs(db)};migrate();
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})});
+ const drain=()=>{worker(db,{handlers:graphHandlers(crmEventHandlers),now:()=>clock,maxAttempts:2}).drain(100);reconcileGraphFailures(db,clock)};
+ const op=(operation,payload={})=>graphOperation(db,{operation,...payload},clock);
+ const save=(actions,trigger='contact.created')=>op('save',{name:'Synthetic workflow',definition:{trigger,actions}});
+ const publish=w=>op('publish',{id:w.id,revision:w.revision,confirmation:'PUBLISH'});
+ const enable=()=>op('settings',{enabled:true,confirmation:'ENABLE WORKFLOWS'});
+ const contact=(id='qa',source=null,email=id+'@example.invalid')=>db.prepare("INSERT INTO contacts VALUES(?,?,?,?,'+447000000000','[]',NULL)").run(id,source,'Synthetic',email);
+ const tags=id=>JSON.parse(db.prepare('SELECT tags FROM contacts WHERE id=?').get(id).tags);
+ const enroll=()=>db.prepare('SELECT * FROM workflow_enrolments ORDER BY rowid').all();
+ const template=(kind='transactional')=>saveTemplate(db,{name:'Synthetic email',kind,subject:'Hello {{name}}',body:'Synthetic only'});
+ return {get db(){return db},advance:n=>clock+=n,now:()=>clock,drain,op,save,publish,enable,contact,tags,enroll,template,reopen(){db.close();db=openStore(dir);migrate()}};
+}
+test('draft/publish, global gate, no historical/imported enrolment, folders and copy',t=>{
+ const f=fixture(t);const w=f.save([{type:'add_tag',value:'QA'}]);f.contact('before');f.drain();assert.equal(f.enroll().length,0);
+ assert.throws(()=>f.op('publish',{id:w.id,revision:w.revision}));const p=f.publish(w);f.contact('disabled');f.drain();assert.equal(f.enroll().length,0);
+ f.enable();f.contact('imported','archive-id');f.contact('after');f.drain();assert.deepEqual(f.tags('after'),['QA']);assert.deepEqual(f.tags('imported'),[]);assert.equal(f.enroll().length,1);
+ const copy=f.op('duplicate',{id:p.id,revision:p.revision});assert.equal(copy.status,'draft');assert.equal(f.op('test',{id:copy.id,revision:copy.revision}).delivery,false);
+ f.op('folder',{name:'Synthetic folder'});assert.equal(graphWorkspace(f.db).folders.length,1);
+});
+test('delay survives restart; false branch skips action and workflow-generated updates do not recursively enrol',t=>{
+ const f=fixture(t);f.enable();f.publish(f.save([{type:'add_tag',value:'unexpected'}],'contact.updated'));
+ f.publish(f.save([{type:'wait',minutes:1},{type:'condition',value:'missing',ifFalse:3},{type:'add_tag',value:'wrong'},{type:'add_tag',value:'right'}]));
+ f.contact();f.drain();assert.equal(f.enroll()[0].state,'waiting');f.reopen();f.advance(59999);f.drain();assert.deepEqual(f.tags('qa'),[]);f.advance(1);f.drain();assert.deepEqual(f.tags('qa'),['right']);assert.equal(f.enroll().length,1);assert.equal(f.enroll()[0].state,'completed');f.drain();assert.equal(f.enroll().length,1);
+});
+test('new draft does not mutate published version; pause cancels queued continuation',t=>{
+ const f=fixture(t);f.enable();let w=f.publish(f.save([{type:'wait',minutes:1},{type:'add_tag',value:'old'}]));f.contact();f.drain();
+ w=f.op('save',{id:w.id,revision:w.revision,name:'Renamed',definition:{trigger:'contact.created',actions:[{type:'add_tag',value:'new'}]}});
+ assert.equal(JSON.parse(f.db.prepare('SELECT definition FROM workflow_versions WHERE workflow_id=?').get(w.id).definition).actions[1].value,'old');
+ f.op('pause',{id:w.id,revision:w.revision});f.advance(60000);f.drain();assert.equal(f.enroll()[0].state,'cancelled');assert.deepEqual(f.tags('qa'),[]);
+});
+test('email uses existing approval queue, pinned template, no provider call when gate disabled, DND cancels pending email',async t=>{
+ const f=fixture(t);f.enable();const template=f.template();f.publish(f.save([{type:'send_email',templateId:template.id},{type:'add_tag',value:'delivered'}]));f.contact();f.drain();
+ const j=f.db.prepare('SELECT * FROM crm_automation_jobs').get();assert.equal(j.state,'held');assert.equal(f.enroll()[0].state,'waiting_email');assert.equal(j.template_version,1);
+ approveCrmJob(f.db,{id:j.id,confirmation:'APPROVE EMAIL'},f.now());let sends=0;
+ const opts={mail:{send:async()=>sends++},approvedMailbox:'owner@example.invalid',mailbox:()=> 'owner@example.invalid',clock:f.now};
+ await runCrmAutomation(f.db,opts);assert.equal(sends,0);
+ atomic(f.db,()=>setPreferences(f.db,'qa',{global:false,email:true,sms:false},'owner',f.now()));await runCrmAutomation(f.db,{...opts,enabled:true});f.drain();assert.equal(sends,0);assert.equal(f.enroll()[0].state,'cancelled');assert.deepEqual(f.tags('qa'),[]);
+});
+test('approved synthetic email advances once with native job completion',async t=>{
+ const f=fixture(t);f.enable();f.publish(f.save([{type:'send_email',templateId:f.template().id},{type:'add_tag',value:'delivered'}]));f.contact();f.drain();
+ const j=f.db.prepare('SELECT * FROM crm_automation_jobs').get();approveCrmJob(f.db,{id:j.id,confirmation:'APPROVE EMAIL'},f.now());let calls=0;
+ await runCrmAutomation(f.db,{enabled:true,mail:{send:async()=>calls++},approvedMailbox:'owner@example.invalid',mailbox:()=> 'owner@example.invalid',clock:f.now});f.drain();assert.equal(calls,1);assert.deepEqual(f.tags('qa'),['delivered']);assert.equal(f.enroll()[0].state,'completed');
+});
+test('DND actions and direct owner changes audit and emit; channel-specific restrictions and withdrawal survive restart',t=>{
+ const f=fixture(t);f.enable();f.publish(f.save([{type:'enable_dnd',channel:'sms'}]));f.contact();f.drain();assert.equal(preferences(f.db,'qa').sms,true);assert.equal(communicationAllowed(f.db,'qa','sms'),false);assert.equal(communicationAllowed(f.db,'qa','email'),true);
+ assert.equal(f.db.prepare("SELECT count(*) n FROM native_outbox WHERE type='contact.dnd_changed'").get().n,1);assert.throws(()=>atomic(f.db,()=>setPreferences(f.db,'qa',{global:false,email:false,sms:false},'workflow')));
+ recordMarketingPermission(f.db,'qa',true,'Synthetic explicit permission');assert.equal(communicationAllowed(f.db,'qa','email','marketing'),true);
+ recordMarketingPermission(f.db,'qa',false,'Synthetic withdrawal');f.contact('duplicate',null,'qa@example.invalid');recordMarketingPermission(f.db,'duplicate',true,'Synthetic explicit permission');
+ f.reopen();assert.equal(communicationAllowed(f.db,'duplicate','email','marketing'),false);assert.equal(communicationAllowed(f.db,'qa','email','transactional'),true);assert.equal(f.db.prepare('SELECT count(*) n FROM contact_preference_audit').get().n,1);
+});
+test('unsupported triggers/actions, invalid branch, optimistic concurrency rejected',t=>{
+ const f=fixture(t);assert.throws(()=>f.save([{type:'send_sms'}]));assert.throws(()=>f.save([{type:'add_tag',value:'x'}],'form.submitted'));assert.throws(()=>f.save([{type:'condition',value:'x',ifFalse:0}]));const w=f.save([{type:'add_tag',value:'x'}]);f.publish(w);assert.throws(()=>f.op('pause',{id:w.id,revision:w.revision}));
+});
+test('outbox retries exhausted become failed enrolment and execution log',t=>{
+ const f=fixture(t);f.enable();f.publish(f.save([{type:'add_tag',value:'x'}]));f.contact();f.db.prepare("UPDATE contacts SET tags='broken-json' WHERE id='qa'").run();f.drain();assert.equal(f.enroll()[0].state,'running');f.advance(1000);f.drain();assert.equal(f.enroll()[0].state,'failed');assert.equal(graphWorkspace(f.db,f.enroll()[0].workflow_id).logs[0].state,'failed');
+});
+test('verified linked Gmail inbound and replies enrol, historical mail does not',t=>{
+ const f=fixture(t);f.contact();f.enable();f.publish(f.save([{type:'add_tag',value:'incoming'}],'email.received'));f.publish(f.save([{type:'add_tag',value:'reply'}],'customer.replied'));
+ f.db.exec("INSERT INTO conversations VALUES('thread','qa')");
+ const message=(id,dir,sent)=>{f.db.prepare("INSERT INTO conversation_messages VALUES(?,?,?,'TYPE_EMAIL',?,?, 'Synthetic','Synthetic','text/plain','[]')").run(id,'thread',sent,dir,dir==='inbound'?'received':'sent');f.db.prepare('INSERT INTO conversation_email_links VALUES(?,?,?,?,?)').run(id,'<'+id+'@example.invalid>','owner@example.invalid',id,'gmailthread')};
+ message('old','inbound',f.now()-60000);f.drain();assert.deepEqual(f.tags('qa'),[]);
+ message('out','outbound',f.now());f.advance(1);message('in','inbound',f.now());f.drain();assert.deepEqual(new Set(f.tags('qa')),new Set(['incoming','reply']));assert.equal(f.enroll().length,2);
+});
+test('stage action uses existing opportunity history and outbox within same transaction',t=>{
+ const f=fixture(t);f.contact();f.enable();f.publish(f.save([{type:'move_stage',stage:'qualified'}],'opportunity.created'));
+ createOpportunity(f.db,{id:'synthetic-opp',contactId:'qa',title:'Synthetic enquiry'},f.now());f.drain();
+ assert.equal(f.db.prepare("SELECT stage FROM opportunities WHERE id='synthetic-opp'").get().stage,'qualified');assert.equal(f.db.prepare("SELECT count(*) n FROM opportunity_history WHERE opportunity_id='synthetic-opp'").get().n,2);assert.equal(f.enroll()[0].state,'completed');
+});
+
+test('native tag addition and removal enrol once and workflow tag writes cannot recurse',t=>{
+ const f=fixture(t);migrateContacts(f.db);f.enable();
+ f.publish(f.save([{type:'add_tag',value:'Derived'}],'contact.tag_added'));
+ f.publish(f.save([{type:'enable_dnd',channel:'email'}],'contact.tag_removed'));
+ f.contact();f.drain();
+ f.db.exec(`UPDATE contacts SET tags='["Manual"]' WHERE id='qa'`);f.drain();
+ assert.deepEqual(f.tags('qa'),['Manual','Derived']);
+ assert.equal(f.enroll().length,1);
+ f.db.exec(`UPDATE contacts SET tags='["Derived"]' WHERE id='qa'`);f.drain();
+ assert.equal(f.enroll().length,2);
+ assert.equal(preferences(f.db,'qa').email,true);
+ const detail=contactDetail(f.db,'qa');
+ assert.equal(detail.workflows.length,2);
+ assert.ok(detail.steps.length>=2);
+});

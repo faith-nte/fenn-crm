@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Install outside the checkout as a restricted, forced SSH command.
+set -euo pipefail
+umask 077
+[[ ${SSH_ORIGINAL_COMMAND:-} =~ ^deploy\ ([a-f0-9]{40})$ ]] || exit 64
+sha=${BASH_REMATCH[1]}
+cd /srv/fenn
+exec 9>release.lock
+flock -n 9 || exit 75
+previous=$(readlink -e current)
+[[ $previous =~ ^/srv/fenn/releases/[a-f0-9]{40}$ ]]
+candidate="/srv/fenn/releases/$sha"
+[[ ! -e "$candidate" && ! -L "$candidate" ]]
+[[ $(git -C source remote get-url origin) == https://github.com/faith-nte/fenn-crm.git ]]
+git -C source fetch --quiet origin refs/heads/main
+[[ $(git -C source rev-parse FETCH_HEAD) == "$sha" ]]
+mkdir "$candidate"
+git -C source archive "$sha" | tar -x -C "$candidate"
+[[ $(node -v) == v22.23.5 ]]
+(cd "$candidate" && npm ci --ignore-scripts --no-audit --no-fund) >&2
+hooks/preflight "$previous" "$candidate" >&2
+switch_release() {
+  ln -s "$1" "pending.$$"
+  mv -Tf "pending.$$" current
+  hooks/restart >&2
+  hooks/verify "$1" >&2
+}
+recover() {
+  trap - EXIT HUP INT TERM
+  echo "Release failed. Restoring previous application." >&2
+  switch_release "$previous"
+  printf '%s rollback %s\n' "$(date -u +%FT%TZ)" "${previous##*/}" >> release.log
+  exit 1
+}
+trap recover EXIT
+trap 'exit 1' HUP INT TERM
+switch_release "$candidate"
+printf '%s healthy %s\n' "$(date -u +%FT%TZ)" "$sha" >> release.log
+trap - EXIT HUP INT TERM
+printf 'healthy %s\n' "$sha"
