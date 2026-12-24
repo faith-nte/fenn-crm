@@ -2,8 +2,8 @@ import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,lis
 import {markConversationRead} from './conversations.mjs';
 import {statistics} from './marketing-stats.mjs';
 import {folders,organise} from './marketing-library.mjs';
-import {migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
-import {migratePreferences,preferences,setPreferences} from './communication-policy.mjs';
+import {smartLists,migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
+import {migratePreferences,communicationAllowed,setPreferences} from './communication-policy.mjs';
 import {migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
@@ -295,8 +295,9 @@ const server = createServer(async (request, response) => {
         }
         const thread = getConversation(db, path.slice('/admin/api/conversations/'.length), offset);
         if (!thread) throw new BookingError(404, 'Conversation not found.');
-        return json(response, thread);
+        return json(response, {...thread,emailAllowed:communicationAllowed(db,thread.contact.id,'email')});
       }
+      if(path==='/admin/api/contact-lists')return json(response,smartLists(db));
       if(path==='/admin/api/contact-tags')return json(response,listTags(db));
       if(path==='/admin/api/contacts')return json(response,contactList(db,{q:url.searchParams.get('q'),offset:url.searchParams.get('offset'),tag:url.searchParams.get('tag'),listId:url.searchParams.get('listId'),archived:url.searchParams.get('archived')==='1'}));
       if(path.startsWith('/admin/api/contacts/')){

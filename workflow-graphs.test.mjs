@@ -1,3 +1,4 @@
+import {migrateContacts,contactDetail} from './contact-management.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -82,4 +83,20 @@ test('stage action uses existing opportunity history and outbox within same tran
  const f=fixture(t);f.contact();f.enable();f.publish(f.save([{type:'move_stage',stage:'qualified'}],'opportunity.created'));
  createOpportunity(f.db,{id:'synthetic-opp',contactId:'qa',title:'Synthetic enquiry'},f.now());f.drain();
  assert.equal(f.db.prepare("SELECT stage FROM opportunities WHERE id='synthetic-opp'").get().stage,'qualified');assert.equal(f.db.prepare("SELECT count(*) n FROM opportunity_history WHERE opportunity_id='synthetic-opp'").get().n,2);assert.equal(f.enroll()[0].state,'completed');
+});
+
+test('native tag addition and removal enrol once and workflow tag writes cannot recurse',t=>{
+ const f=fixture(t);migrateContacts(f.db);f.enable();
+ f.publish(f.save([{type:'add_tag',value:'Derived'}],'contact.tag_added'));
+ f.publish(f.save([{type:'enable_dnd',channel:'email'}],'contact.tag_removed'));
+ f.contact();f.drain();
+ f.db.exec(`UPDATE contacts SET tags='["Manual"]' WHERE id='qa'`);f.drain();
+ assert.deepEqual(f.tags('qa'),['Manual','Derived']);
+ assert.equal(f.enroll().length,1);
+ f.db.exec(`UPDATE contacts SET tags='["Derived"]' WHERE id='qa'`);f.drain();
+ assert.equal(f.enroll().length,2);
+ assert.equal(preferences(f.db,'qa').email,true);
+ const detail=contactDetail(f.db,'qa');
+ assert.equal(detail.workflows.length,2);
+ assert.ok(detail.steps.length>=2);
 });

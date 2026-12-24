@@ -133,10 +133,13 @@ function workflows(db){
     LEFT JOIN accepted a ON j.state='sent' AND j.job_key=a.job_key
   WHERE COALESCE(d.crm_action,d.action)='send_email' AND d.trigger NOT IN ('marketing.step','workflow.graph') GROUP BY d.id`).all();
 }
+export function smartLists(db,people=contacts(db)){
+  return db.prepare('SELECT * FROM marketing_lists ORDER BY name COLLATE NOCASE').all()
+    .map(l=>({...l,count:people.filter(c=>matches(db,c,l)).length}));
+}
 export function campaigns(db){
   const people=contacts(db);
-  const lists=db.prepare('SELECT * FROM marketing_lists ORDER BY name COLLATE NOCASE').all()
-    .map(l=>({...l,count:people.filter(c=>matches(db,c,l)).length}));
+  const lists=smartLists(db,people);
   const rows=db.prepare(base+' ORDER BY d.created_at DESC').all().map(row=>{
     const c=hydrate(db,row);
     const sent=db.prepare('SELECT count(*) AS n FROM marketing_sends WHERE campaign_id=?').get(c.id).n;

@@ -398,10 +398,11 @@ async function conversationsPage() {
       el('profile-phone').textContent = thread.contact.phone || 'Not recorded';
       if(initial) void loadProfileContext(thread.contact);
       const scrollOffset = scroll.scrollHeight - scroll.scrollTop;
-      const reply = email && selectedContact.email ? (message) => email.open(selectedContact, selected, message) : null;
+      const reply = email && selectedContact.email && thread.emailAllowed ? (message) => email.open(selectedContact, selected, message) : null;
       messages.prepend(...thread.messages.map((message) => renderMessage(message, reply)));
       if(initial&&thread.messages.length){const newest=thread.messages.at(-1);await api('conversation-read',{conversationId:selected,messageId:newest.id});const selectedLink=el('conversation-inbox').querySelector('a[aria-current=true]');if(selectedLink){const d=selectedLink.querySelector('.thread-summary');if(d)d.textContent=d.textContent.replace(/^● [0-9]+ unread · /,'')}}
-      compose.hidden = refresh.hidden = !reply;
+      compose.hidden = !reply;
+      refresh.hidden = !email;
       nextOffset = thread.nextOffset;
       older.hidden = nextOffset === null;
       status('thread-status', messages.children.length ? '' : 'No messages in this conversation.');
@@ -505,9 +506,11 @@ async function loadProfileContext(contact) {
  const d=await api('contacts/'+encodeURIComponent(contact.id));
  history.textContent=(Number.isFinite(d.conversations)?d.conversations:'Unknown')+' conversations';
  activity.textContent=(Array.isArray(d.notes)?d.notes.length:0)+' notes · '+(Array.isArray(d.tasks)?d.tasks.length:0)+' tasks';
- if(d.dnd) activity.textContent+=' · Do not disturb';
- } catch {history.textContent='Unavailable';activity.textContent='Unavailable'}
- try {const d=await api('contacts?'+new URLSearchParams({q:contact.email||contact.phone||contact.name||'',offset:0}));const row=d.contacts.find(c=>c.id===contact.id);tags.replaceChildren();if(!row)tags.textContent='Unavailable';else if(!row.tags?.length)tags.textContent='No tags';else for(const t of row.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}}catch{tags.textContent='Unavailable'}
+ if(d.dnd||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
+ tags.replaceChildren();
+ if(!d.tags.length)tags.textContent='No tags';
+ for(const t of d.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}
+ } catch {history.textContent='Unavailable';activity.textContent='Unavailable';tags.textContent='Unavailable'}
 }
 
 async function dashboardPage() {

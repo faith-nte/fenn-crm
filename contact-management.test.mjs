@@ -56,3 +56,48 @@ test('archive is reversible, suppresses delivery and preserves profile and canon
  f.reopen();assert.equal(contactDetail(f.db,a.id).threads[0].id,'thread-qa');assert.equal(contactDetail(f.db,a.id).threads[0].unread,1);
  archiveContact(f.db,{id:a.id,revision:archived.revision,action:'restore',confirmation:'RESTORE'});assert.equal(contactList(f.db,{q:'Smart'}).total,1);
 });
+
+test('multi-tag saves and bulk edits are atomic and preserve concurrent tag additions',t=>{
+ const f=fixture(t);
+ const tags=['First','Second','Third'].map(name=>tagAction(f.db,{action:'create',name}).id);
+ const a=f.create('Alpha',{addTags:tags.slice(0,2)}),b=f.create('Beta');
+ assert.deepEqual(new Set(a.tags),new Set(['First','Second']));
+ const bulk=(action,tagIds,contactIds=[a.id,b.id])=>tagAction(f.db,{action,tagIds,contactIds});
+ assert.throws(()=>bulk('assign',tags,[b.id,'missing']),/not found/);
+ assert.deepEqual(contactDetail(f.db,b.id).tags,[]);
+ bulk('assign',tags);
+ const after=saveContact(f.db,{...a,removeTags:tags.slice(0,2),customFields:{city:'Test'}});
+ assert.deepEqual(after.tags,['Third']);
+ assert.throws(()=>saveContact(f.db,{...after,firstName:'Rejected',addTags:['invalid']}),/not found/);
+ assert.equal(contactDetail(f.db,a.id).firstName,'Alpha');
+ bulk('remove',tags);
+ assert.equal(contactDetail(f.db,b.id).tags.length,0);
+ const events=f.db.prepare("SELECT type FROM native_outbox WHERE type IN ('contact.tag_added','contact.tag_removed')").all();
+ assert.equal(events.length,12);
+ f.reopen();
+ assert.equal(contactDetail(f.db,a.id).tags.length,0);
+});
+test('contact email changes invalidate old marketing permission without removing withdrawals',t=>{
+ const f=fixture(t),a=f.create();
+ const grant=f.db.prepare('INSERT INTO marketing_permissions VALUES(?,?,?,?)');
+ grant.run(a.id,1,'Synthetic permission',Date.now());
+ assert.equal(contactDetail(f.db,a.id).marketingAllowed,true);
+ const next=saveContact(f.db,{...a,email:'updated@example.invalid'});
+ assert.equal(contactDetail(f.db,a.id).marketingAllowed,false);
+ assert.equal(contactDetail(f.db,a.id).marketingConsent,null);
+ grant.run(a.id,0,'Synthetic opt out',Date.now());
+ saveContact(f.db,{...next,email:'changed@example.invalid'});
+ assert.equal(contactDetail(f.db,a.id).marketingConsent.permitted,0);
+});
+test('tag and Smart List filters page consistently and support combined search',t=>{
+ const f=fixture(t),tag=tagAction(f.db,{action:'create',name:'Testers'});
+ f.db.exec("INSERT INTO marketing_lists VALUES('qa','QA','Testers','','page')");
+ for(let i=0;i<51;i++)f.create('Page'+i,{addTags:[tag.id]});
+ const filter={listId:'qa',tag:tag.id};
+ const a=contactList(f.db,filter),b=contactList(f.db,{...filter,offset:50});
+ assert.equal(a.total,51);
+ assert.equal(a.contacts.length,50);
+ assert.equal(b.contacts.length,1);
+ assert.equal(contactList(f.db,{...filter,q:'page50'}).total,1);
+ assert.equal(new Set([...a.contacts,...b.contacts].map(c=>c.id)).size,51);
+});
