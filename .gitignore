@@ -58,3 +58,4 @@ id_ecdsa
 *.tsv
 *.ndjson
 runtime/
+.npm/

@@ -5,7 +5,7 @@ GitHub faith-nte/fenn-crm is the release authority. Keep Node, SQLite and one sc
 ## Change control
 
 1. Fetch origin and start a feature or bug-fix branch in a fresh worktree from origin/main. Never develop on Lightsail.
-2. Install locked dependencies with npm ci --ignore-scripts. Use the verified production Node version (currently reported as 22.23.5), disposable SQLite, synthetic fixtures and mocked transports. Run npm test and bash ops/test-release. Review the staged diff and scan for secrets and runtime data.
+2. Install locked dependencies with npm ci --ignore-scripts. Use the verified production Node version (verified on 24 December 2026 as 22.23.5), disposable SQLite, synthetic fixtures and mocked transports. Run npm test and bash ops/test-release. Review the staged diff and scan for secrets and runtime data.
 3. Commit and push only the topic branch. Open a PR to main with Jira references, regression evidence, migration plan, recovery point and rollback steps. Review and rerun CI after updates. Any emergency server patch must be captured as a sanitized source diff and reconciled through this same PR process before the next release.
 4. Require owner approval before merging. Configure main protection to require a PR, regression and review, dismiss stale approvals and disallow force pushes. Provision an independent reviewer before requiring a second account. Keep the Contacts baseline commit reachable for CI. Use a merge commit for this integration.
 5. Obtain separate deployment approval for the resulting full main SHA. Dispatch Approved Lightsail release on main. The workflow checks the merged PR, reviewer gate and current SHA, repeats tests and waits for environment approval. Record the SHA, run, health evidence, backup reference and decision in Jira. Never enable billing or delivery as part of an application rollout.
@@ -18,7 +18,15 @@ With restrictive permissions and encrypted staging, capture the application incl
 
 Restore into an isolated encrypted location with egress and workers disabled. Check integrity_check and foreign_key_check, compare counts and stream key comparisons for contacts, subscriptions, Stripe identities, preferences, templates, workflow versions, delivery ledgers and settings. Rehearse startup migrations twice and check old-code compatibility. Preserve the original recovery point. Abort on drift, missing keys, unverified backup or incompatible rollback. Never upload production data to Actions.
 
-## One-time provisioning, pending host verification
+## Provisioning status on 24 December 2026
+
+GitHub production accepts one branch (main) and zero tags. No environment credentials were installed. The private repository settings did not offer required reviewers or an administrator bypass control. The deployment workflow must fail closed until reviewer protection is available and verified. Keep main review enforcement on the setup checklist. Do not treat a manual workflow dispatch as approval.
+
+The live service starts through a host-specific launcher outside the Git checkout. Its environment symlink, SMTP environment, credential retrieval and SQLite location depend on directories from prior deployments. Preserve these directories and all service overrides. Before enabling automated releases, rehearse the launcher against a staging release with independent data, mocked providers and the same working-directory convention. Confirm the service process actually follows the release link. No host layout change is approved by this document. Do not run builds or tests on the live instance.
+
+CI checks tracked paths against .gitignore as well as synthetic filenames. This catches forced additions matching those rules. Review file contents for embedded secrets separately. CI uses GitHub-hosted runner minutes. Confirm the private account allowance and backup storage charges before enabling recurring work. No new compute instance is required for this review.
+
+## One-time provisioning, pending approval
 
 * Configure the production GitHub environment for main only, required owner reviewer and no administrator bypass. Scope LIGHTSAIL_HOST (variable), LIGHTSAIL_KNOWN_HOSTS (independently verified host pin) and LIGHTSAIL_DEPLOY_KEY (secrets) to that environment. Keep all application secrets on the host. The workflow fails closed without reviewer protection.
 * Review the proposed /srv/fenn layout against the existing unit before adoption. Install ops/receive-release outside the checkout as a trusted forced command for a restricted fenn-release SSH key with forwarding and PTY disabled. Use a read-only GitHub credential for source, the canonical HTTPS origin and an external persistent CRM_DATA_DIR. Keep the environment file, encryption keys, logs and backups outside releases. Seed current as a symlink to the verified prior releases/<sha>. Never point the unit at an empty data directory.
