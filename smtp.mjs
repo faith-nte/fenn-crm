@@ -61,17 +61,17 @@ export function smtpService(db,{env=process.env,demo=false,inbox,resolve=lookup,
     const mailbox=normalize(inbox?.());
     const routeOK=!inbox||!!mailbox&&(settings.replyTo===mailbox||
       env.CRM_SMTP_VERIFIED_ROUTE===settings.replyTo+'->'+mailbox);
-    const routeError=!row||routeOK?'':'Match Reply-To to the synced Gmail address or verify forwarding before sending.';
-    const ready=!error&&!!row.tested&&routeOK&&env.CRM_SMTP_ENABLED==='1';
+    const routeWarning=!row||routeOK?'':'Replies go to the SMTP Reply-To address and may not appear in Gmail.';
+    const ready=!error&&!!row.tested&&env.CRM_SMTP_ENABLED==='1';
     const evidence=row&&db.prepare('SELECT * FROM smtp_evidence WHERE revision=?').get(row.revision);
     const provider=settings.host==='smtp-relay.brevo.com'?'Brevo':settings.host;
     const loginMask=row?'••••••••':'';
     const verified=!!row?.verified&&!error;
-    const manualReady=verified&&routeOK&&!!row.tested&&(ready||env.CRM_SMTP_MANUAL==='1');
-    return {...settings,mailbox,provider,loginMask,manualReady,verified,routeError,defaultMethod:'smtp',bcc:auditMailbox,
+    const manualReady=verified&&!!row.tested&&(ready||env.CRM_SMTP_MANUAL==='1');
+    return {...settings,mailbox,provider,loginMask,manualReady,verified,routeWarning,defaultMethod:'smtp',bcc:auditMailbox,
       verifiedAt:evidence?.verified_at,testedAt:evidence?.tested_at,stored:!!row,testEnabled,ready,connection:error||row.status,
       delivery:ready?'SMTP enabled. Individual delivery controls still apply.':
-        'Automated email blocked. '+(error||routeError||(!row.tested?'Complete an approved owner test.':'Server activation required.'))};
+        'Automated email blocked. '+(error||(!row.tested?'Complete an approved owner test.':'Server activation required.'))};
   }
   function save(input){
     if(key.length!==32)fail('Configure a 32-byte SMTP encryption key on the server.');

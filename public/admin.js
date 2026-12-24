@@ -219,7 +219,7 @@ async function setupInboxEmail() {
     const name=relay?smtp.senderName:gmailName;
     el('email-from').textContent='From · '+[name,address].filter(Boolean).join(' · ');
     const blocked=relay&&!smtp.manualReady;
-    status('email-error',blocked?'SMTP unavailable. '+(smtp.routeError||smtp.delivery)+(mailbox?' You can select Gmail manually.':''):'',blocked);
+    status('email-error',blocked?'SMTP unavailable. '+smtp.delivery+(mailbox?' You can select Gmail manually.':''):'',blocked);
     submit.disabled=blocked||sending||!!draft?.checking;
   }
   method.onchange=showSender;
@@ -1178,7 +1178,7 @@ async function developerPage(){
       dt.textContent=key;dd.textContent=value;list.append(dt,dd);
     }
     el('smtp-inbox').textContent=data.mailbox?data.mailbox+' · Inbox sync, manual emails and replies':'No account connected';
-    status('smtp-route',data.routeError||(data.stored?'Reply routing configured.':''),!!data.routeError);
+    status('smtp-route',data.routeWarning||(data.stored?'Reply routing configured.':''));
     status('smtp-connection',data.connection);
     status('smtp-delivery',data.delivery,!data.ready);
     verify.disabled=!data.stored;

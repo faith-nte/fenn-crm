@@ -108,17 +108,25 @@ test('SMTP sync links only matching references and sender, ignores BCC, emits a 
     assert.equal(f.db.prepare('SELECT count(*) n FROM native_outbox WHERE type=?').get(type).n,1);
 });
 
-test('Reply-To mismatch blocks SMTP independently of verification, manual Gmail still works',async t=>{
+test('Reply-To mismatch warns without blocking default SMTP or explicit manual Gmail',async t=>{
   const f=await setup(t);
   f.gmail.mailbox=()=> 'different@example.invalid';f.restart();
   assert.equal(f.smtp.status().verified,true);
-  assert.equal(f.smtp.status().ready,false);
-  await assert.rejects(f.mail.send(draft()),/blocked/);
+  assert.match(f.smtp.status().routeWarning,/may not appear in Gmail/);
+  assert.equal(f.smtp.status().ready,true);
+  assert.equal(f.smtp.status().manualReady,true);
+  await f.mail.send(draft());
+  assert.equal(f.sent.at(-1).replyTo,owner);
+  assert.deepEqual(f.sent.at(-1).envelope.to,[contact,auditMailbox]);
   assert.equal(f.raw.length,0);
   await f.mail.send({...draft(),method:'gmail'});
   assert.equal(f.raw.length,1);
   f.env.CRM_SMTP_VERIFIED_ROUTE=owner+'->different@example.invalid';
   assert.equal(f.smtp.status().ready,true);
+  assert.equal(f.smtp.status().routeWarning,'');
+  f.env.CRM_SMTP_ENABLED='0';
+  await assert.rejects(f.mail.send(draft()),/blocked/);
+  assert.equal(f.raw.length,1);
   f.smtp.disconnect();
   f.restart();assert.equal(f.smtp.status().stored,false);
 });
