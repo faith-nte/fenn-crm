@@ -1,0 +1,28 @@
+name: Regression
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'integration/**']
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Run isolated regression and upgrade from Contacts
+        run: |
+          set -euo pipefail
+          baseline=$(mktemp -d)
+          git archive 03a7dd9c28b86d0f1fdf267348b666e2c13e634d | tar -x -C "$baseline"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" FENN_TEST_BASELINE="$baseline" node --test --experimental-test-isolation=none
