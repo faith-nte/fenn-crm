@@ -18,7 +18,7 @@ function fixture(mode='test',opts={}){
  const checkout={id:'cs_'+mode+'_Example',customer:customer.id,mode:'subscription',status:'open',expires_at:N+3600,currency:'gbp',amount_subtotal:15000,url:'https://checkout.stripe.com/c/pay/example'};
  const sent=[];let clock=now;const req=async(m,p)=>{assert.equal(m,'GET');let x={'/account':{id:a},'/customers/cus_Example':customer,'/invoices/in_Example':invoice,'/subscriptions/sub_Example':sub,['/checkout/sessions/'+checkout.id]:checkout}[p];if(!x)throw Error('Unknown path');return x};
  const live={configured:mode==='live',webhookConfigured:true,webhookSecret:'whsec_example',enabled:mode==='live',accountId:a,portal:'https://billing.stripe.com/p/login/Example',mailbox:'billing@example.invalid',start:now-1000,...opts.live};
- const service=billingNotificationService(db,{config:{configured:mode==='test',mode:'test'},live,requests:{test:req,live:req},customerPortal:opts.customerPortal,mail:{send:opts.send|| (async m=>sent.push(m))},gmail:{mailbox:()=>opts.mailbox||'billing@example.invalid'},now:()=>clock});
+ const service=billingNotificationService(db,{config:{configured:mode==='test',mode:'test'},live,requests:{test:req,live:req},customerPortal:opts.customerPortal,mail:{send:opts.send|| (async m=>sent.push(m)),mailbox:()=>opts.mailbox||'billing@example.invalid'},now:()=>clock});
  const event=(type,p='in_Example',fields={})=>service.captureStripeEvent({type,livemode:mode==='live',created:N,data:{object:{id:p,...fields}}},a);
  return {db,service,sent,invoice,sub,customer,checkout,event,advance:ms=>clock+=ms,states:()=>db.prepare('SELECT type,state,reason FROM billing_notice_jobs ORDER BY type').all().map(x=>[x.type,x.state])};
 }

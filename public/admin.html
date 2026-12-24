@@ -22,13 +22,14 @@
       <a id="payments-link" href="/admin/payments" aria-label="Payments" title="Payments"><span class="nav-icon" aria-hidden="true">£</span><span class="nav-label">Payments</span></a>
       <a id="marketing-link" href="/admin/marketing" aria-label="Marketing" title="Marketing"><span class="nav-icon" aria-hidden="true">✉</span><span class="nav-label">Marketing</span></a>
       <a id="automation-link" href="/admin/automation" aria-label="Automation" title="Automation"><span class="nav-icon" aria-hidden="true">⚡</span><span class="nav-label">Automation</span></a>
+      <a id="developer-link" href="/admin/developer" aria-label="Developer Settings" title="Developer Settings"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Developer Settings</span></a>
       <a href="/admin/landing-pages" aria-label="Landing pages" title="Landing pages"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Landing pages</span></a>
     </nav>
     <a class="outline preview" href="/book/freedom-15-website">Booking page ↗</a>
   </header>
   <main class="admin-shell">
 <div class="workspace-top"><div class="workspace-leading"><button type="button" id="collapse-sidebar" class="outline ws-icon" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">☰</button><span class="workspace-crumb">Workspace <span aria-hidden="true">/</span> <strong id="workspace-page">Dashboard</strong></span></div><div class="workspace-tools"><button type="button" class="outline ws-search" id="quick-nav-open" aria-label="Quick navigation"><span aria-hidden="true">⌕</span><span class="ws-search-label">Quick navigation</span><kbd>Ctrl K</kbd></button><button type="button" class="outline" id="theme-switch" aria-pressed="false">Dark mode</button><span class="ws-avatar" aria-label="Fenn CRM">F</span></div></div>
-<dialog id="quick-nav-dialog" aria-labelledby="quick-nav-title"><div class="dialog-heading"><h2 id="quick-nav-title">Quick navigation</h2><form method="dialog"><button class="outline">Close</button></form></div><nav aria-label="Quick navigation" id="quick-nav-list"><a href="/admin/pipeline">Pipeline</a><a href="/admin/?view=dashboard">Dashboard</a><a href="/admin/">Contacts</a><a href="/admin/conversations">Conversations</a><a href="/admin/calendar">Calendar</a><a href="/admin/payments">Payments</a><a href="/admin/marketing">Marketing</a><a href="/admin/automation">Automation</a><a href="/admin/landing-pages">Landing pages</a><a href="/book/freedom-15-website">Booking page</a></nav></dialog>
+<dialog id="quick-nav-dialog" aria-labelledby="quick-nav-title"><div class="dialog-heading"><h2 id="quick-nav-title">Quick navigation</h2><form method="dialog"><button class="outline">Close</button></form></div><nav aria-label="Quick navigation" id="quick-nav-list"><a href="/admin/pipeline">Pipeline</a><a href="/admin/?view=dashboard">Dashboard</a><a href="/admin/">Contacts</a><a href="/admin/conversations">Conversations</a><a href="/admin/calendar">Calendar</a><a href="/admin/payments">Payments</a><a href="/admin/marketing">Marketing</a><a href="/admin/automation">Automation</a><a href="/admin/developer">Developer Settings</a><a href="/admin/landing-pages">Landing pages</a><a href="/book/freedom-15-website">Booking page</a></nav></dialog>
     <section id="dashboard" hidden>
   <div class="section-heading"><div><h1>Dashboard</h1><p class="muted">Your CRM at a glance.</p></div><a class="primary" href="/admin/conversations">Open inbox</a></div>
   <div class="metric-grid">
@@ -40,7 +41,7 @@
   <div class="dashboard-grid">
     <section class="card dashboard-panel"><div class="dashboard-panel-heading"><h2>Recent conversations</h2><a href="/admin/conversations">View inbox</a></div><ul id="dashboard-conversations" class="dashboard-list"><li class="muted">Loading…</li></ul></section>
     <section class="card dashboard-panel"><div class="dashboard-panel-heading"><h2>Upcoming appointments</h2><a href="/admin/calendar">View calendar</a></div><ul id="dashboard-bookings" class="dashboard-list"><li class="muted">Loading…</li></ul></section>
-<section class="card health-panel"><div class="dashboard-panel-heading"><h2>Integration health</h2><a href="/admin/calendar">Settings</a></div><div class="health-row"><span>Google Calendar</span><strong class="health-pill" id="health-google">Loading…</strong></div><div class="health-row"><span>Gmail inbox</span><strong class="health-pill" id="health-gmail">Loading…</strong></div><div class="health-row"><span>Email automation</span><strong class="health-pill" id="health-email">Loading…</strong></div><div class="health-row"><span>SMS automation</span><strong class="health-pill" id="health-sms">Loading…</strong></div><p class="health-note" id="health-queue" role="status">Loading notification status…</p></section>
+<section class="card health-panel"><div class="dashboard-panel-heading"><h2>Integration health</h2><a href="/admin/calendar">Settings</a></div><div class="health-row"><span>Google Calendar</span><strong class="health-pill" id="health-google">Loading…</strong></div><div class="health-row"><span>Gmail inbox</span><strong class="health-pill" id="health-gmail">Loading…</strong></div><div class="health-row"><a href="/admin/developer">SMTP delivery</a><strong class="health-pill" id="health-smtp">Loading…</strong></div><div class="health-row"><span>Booking email</span><strong class="health-pill" id="health-email">Loading…</strong></div><div class="health-row"><span>SMS automation</span><strong class="health-pill" id="health-sms">Loading…</strong></div><p class="health-note" id="health-queue" role="status">Loading notification status…</p></section>
   </div>
 </section>
 <section id="pipeline" hidden><div class="section-heading"><div><h1>Lead pipeline</h1><p class="muted">Track enquiries and opportunities through to a decision.</p></div><button class="primary" type="button" id="pipeline-new">New opportunity</button></div><p id="pipeline-status" role="status"></p><div class="metric-grid" id="pipeline-summary"></div><div class="pipeline-board" id="pipeline-board" aria-label="Pipeline stages"></div><section class="growth-tools" aria-label="Growth tools"><div class="growth-panel"><div class="section-heading"><div><h2>Pipeline performance</h2><p class="muted">Opportunity totals and conversion performance.</p></div><button id="growth-export" type="button" class="outline">Export CSV</button></div><div id="growth-report" aria-live="polite"></div><p id="growth-report-status" role="status"></p></div></section><dialog id="pipeline-dialog" aria-labelledby="pipeline-dialog-title"><div class="dialog-heading"><h2 id="pipeline-dialog-title">New opportunity</h2><form method="dialog"><button class="outline">Close</button></form></div><form id="pipeline-create"><label>Find contact<input type="search" id="pipeline-search" placeholder="Search name or email" autocomplete="off"></label><label>Contact<select id="pipeline-contact" required><option value="">Choose contact</option></select></label><label>Opportunity title<input id="pipeline-title" required maxlength="200"></label><label>Potential value (£), optional<input type="number" min="0" max="100000000" step="0.01" id="pipeline-value"></label><p id="pipeline-create-status" role="status"></p><button class="primary" type="submit">Create opportunity</button></form></dialog></section>
@@ -232,6 +233,42 @@
           </table>
         </div>
       </section>
+    </section>
+    <section id="developer" hidden>
+      <div class="section-heading"><div><h1>Developer Settings</h1>
+        <p class="muted">Gmail handles personal messages, replies and inbox sync. Automated messages use SMTP.</p>
+      </div></div>
+      <div class="admin-grid">
+        <section class="card settings-card">
+          <h2>Email</h2>
+          <form id="smtp-form" method="post" autocomplete="off">
+            <label>SMTP hostname<input name="host" required placeholder="smtp.example.com"></label>
+            <div class="form-grid">
+              <label>Encryption<select name="encryption"><option>STARTTLS</option><option>TLS</option></select></label>
+              <label>Port<input type="number" name="port" required value="587"></label>
+            </div>
+            <p class="muted">Use STARTTLS on 587 or 2525, or TLS on 465.</p>
+            <div class="form-grid">
+              <label>Username<input name="username" autocomplete="off"></label>
+              <label>Password<input name="password" type="password" autocomplete="new-password"></label>
+            </div>
+            <p class="muted">Leave both credentials blank to keep them on the same connection.</p>
+            <label>Sender name<input name="senderName" required maxlength="100"></label>
+            <label>Sender email<input type="email" name="sender" required></label>
+            <label>Reply-to address<input type="email" name="replyTo" required></label>
+            <button class="primary" type="submit">Save configuration</button>
+          </form>
+        </section>
+        <section class="card settings-card">
+          <h2>Connection status</h2>
+          <p id="smtp-connection">Loading…</p>
+          <p id="smtp-delivery"></p>
+          <button type="button" class="outline" id="smtp-verify" disabled>Test connection</button>
+          <p class="muted">Save changes before testing. Connection checks send no mail. The test email goes only to the approved owner when enabled on the server.</p>
+          <button type="button" class="outline" id="smtp-test" disabled>Send owner test email</button>
+          <p role="status" id="smtp-status"></p>
+        </section>
+      </div>
     </section>
     <section id="calendar" hidden>
       <div class="section-heading">

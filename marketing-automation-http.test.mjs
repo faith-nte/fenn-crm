@@ -13,20 +13,32 @@ test('Marketing, automation and billing draft APIs preserve auth, CSRF and disab
  const db=openStore(directory);db.prepare("INSERT INTO contacts(id,name,email,phone,tags) VALUES('qa','Synthetic','qa@example.invalid','','[]')").run();db.close();
  const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
  const origin='http://127.0.0.1:'+port,auth='Basic '+Buffer.from('admin:synthetic-test-only').toString('base64');
- const child=spawn(process.execPath,['server.mjs'],{cwd:process.cwd(),env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_ADMIN_PASSWORD:'synthetic-test-only',CRM_BILLING_EMAIL:'0'},stdio:'ignore'});
+ const child=spawn(process.execPath,['server.mjs'],{cwd:process.cwd(),env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_SMTP_HOSTS:'relay.example.invalid',CRM_SMTP_KEY:Buffer.alloc(32,7).toString('base64'),CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_ADMIN_PASSWORD:'synthetic-test-only',CRM_BILLING_EMAIL:'0'},stdio:'ignore'});
  t.after(async()=>{if(child.exitCode===null){child.kill('SIGTERM');await once(child,'exit')}rmSync(directory,{recursive:true,force:true})});
  let ready=false;for(let n=0;n<40;n++){try{ready=(await fetch(origin+'/health')).ok;if(ready)break}catch{}await delay(100)}assert(ready);
  const get=(path,headers={Authorization:auth})=>fetch(origin+path,{headers});
  const post=(path,body,headers={Authorization:auth,Origin:origin})=>fetch(origin+'/admin/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
- for(const segment of ['marketing/library','marketing/campaigns','growth/permission']){
+ for(const segment of ['developer/email','marketing/library','marketing/campaigns','growth/permission']){
   assert.equal((await post(segment,{},{})).status,401);
   assert.equal((await post(segment,{},{Authorization:auth})).status,403);
   assert.equal((await post(segment,{},{Authorization:auth,Origin:'https://other.invalid'})).status,403);
  }
+ const smtp={action:'save',host:'relay.example.invalid',port:587,encryption:'STARTTLS',
+  sender:'qa@example.invalid',replyTo:'reply@example.invalid',senderName:'Example',
+  username:'synthetic-login',password:'synthetic-password'};
+ for(const response of [await post('developer/email',smtp),await get('/admin/api/developer/email')]){
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.ready,false);
+  assert.equal(data.stored,true);
+  assert.doesNotMatch(JSON.stringify(data),/username|password|synthetic-login|secret/i);
+ }
+ assert.equal((await post('developer/email',{action:'verify'})).status,400);
+ assert.equal((await post('developer/email',{action:'test',confirmation:'SEND TEST',requestId:crypto.randomUUID()})).status,400);
  assert.equal((await post('marketing/library',{operation:'createFolder',name:'Newsletter'})).status,200);
  assert.equal((await (await get('/admin/api/marketing/templates')).json()).folders[0].name,'Newsletter');
  assert.equal((await get('/admin/api/marketing/statistics?from=invalid&to=invalid')).status,400);
- for(const path of ['/admin/api/marketing/campaigns','/admin/api/marketing/statistics','/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history','/admin/api/automation/definitions']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
+ for(const path of ['/admin/developer','/admin/api/developer/email','/admin/api/marketing/campaigns','/admin/api/marketing/statistics','/admin/marketing','/admin/automation','/admin/api/marketing/templates','/admin/api/automation/workflows','/admin/api/automation/history','/admin/api/automation/definitions']){assert.equal((await get(path,{})).status,401);assert.equal((await get(path)).status,200)}
  const html=await (await get('/admin/marketing')).text();assert.match(html,/id="marketing-link"/);assert.match(html,/id="automation-link"/);assert.match(html,/id="marketing-templates"/);assert.match(html,/id="billing-template"/);
  const data={name:'QA invoice',kind:'transactional',subject:'Invoice {{reference}}',body:'Pay {{payment_link}}'};
  assert.equal((await post('marketing/templates',data,{})).status,401);

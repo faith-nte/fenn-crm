@@ -88,7 +88,7 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
   return patch(db,r.id,{status:p.status==='expired'?'checkout_expired':'checkout_pending',hosted_url:safeLink(p.url,['checkout.stripe.com'])});
  }
  async function action(recordId,operation,confirmation){
-  if(!['prepare','finalize','send','refresh'].includes(operation))fail('Invalid action');
+  if(!['prepare','finalize','refresh'].includes(operation))fail('Invalid action');
   if(operation!=='refresh'&&confirmation!==operation)fail('Explicit billing confirmation required');
   if(!config.configured)fail('Connect Stripe before performing this action');
   if(locks.has(recordId))fail('Billing operation already in progress');locks.add(recordId);
@@ -115,12 +115,6 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
    if(operation==='finalize'){
     if(r.status==='open'||r.status==='paid')return r;if(r.status!=='stripe_draft')fail('Only a Stripe draft can be finalised');
     await request('POST','/invoices/'+remoteId(r.provider_id,'invoice')+'/finalize',{auto_advance:false},key(a,r.mode,r.id,'finalize'));return sync(r);
-   }
-   if(operation==='send'){
-    if(r.sent_at)return r;if(r.send_attempt&&Date.now()-r.send_attempt>20*3600000)fail('Send retry window expired; review Stripe invoice history');if(r.status!=='open')fail('Finalise an open invoice first');
-    const invoice=await request('GET','/invoices/'+remoteId(r.provider_id,'invoice'));if(invoice.customer_email?.trim().toLowerCase()!==c.email.trim().toLowerCase()||invoice.status!=='open')fail('Invoice recipient or status changed; refresh and review.');
-   if(!r.send_attempt)r=patch(db,r.id,{send_attempt:Date.now()});
-    await request('POST','/invoices/'+remoteId(r.provider_id,'invoice')+'/send',{},key(a,r.mode,r.id,'send'));return patch(db,r.id,{sent_at:Date.now()});
    }
   }finally{locks.delete(recordId)}
  }

@@ -71,7 +71,7 @@ export async function runNotifications(db,{email,sms,verifyBooking,clock=Date.no
     const body=subject+'. Your appointment is on '+date+' (UK time). Please contact Fenn Digital if you need to make changes.';
     try {
       if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='contact_preferences'").get()&&!communicationAllowed(db,b.contact_id,j.channel,'transactional',j.channel==='email'?b.email:b.sms_phone)){finish('cancelled','communication-suppressed');continue;}
-      const sent=j.channel==='email' ? await email.send({requestId:j.id,contactId:b.contact_id,subject,body}) : await sms({phone:b.sms_phone,message:body});
+      const sent=j.channel==='email' ? await email.send({requestId:j.id,contactId:b.contact_id,expectedRecipient:b.email,expectedMailbox:email.mailbox?.(),subject,body}) : await sms({phone:b.sms_phone,message:body});
       finish('sent',null,j.channel==='sms'?sent?.messageId??null:null);
       db.prepare('INSERT OR IGNORE INTO activity_events VALUES (?,?,?,?)').run('notification-sent:'+j.id,b.id,j.channel+'-'+j.kind+'-sent',clock());
     } catch {

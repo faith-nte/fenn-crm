@@ -1,7 +1,7 @@
 import {mountGraphWorkspace,mountPreferences} from './workflow-builder.js';
 const el = (id) => document.getElementById(id);
 const page = {
-  '/admin/pipeline':'pipeline', '/admin/marketing':'marketing', '/admin/automation':'automation',
+  '/admin/developer':'developer', '/admin/pipeline':'pipeline', '/admin/marketing':'marketing', '/admin/automation':'automation',
   '/admin/calendar':'calendar', '/admin/conversations':'conversations', '/admin/payments':'payments',
 }[location.pathname] || (new URLSearchParams(location.search).get('view') === 'dashboard' ? 'dashboard' : 'contacts');
 
@@ -589,7 +589,7 @@ function workspaceUI() {
  setTheme(pref('fenn-theme')==='dark');setCollapsed(pref('fenn-sidebar')==='collapsed');
  collapse.addEventListener('click',()=>setCollapsed(!body.classList.contains('ws-collapsed')));
  theme.addEventListener('click',()=>setTheme(!body.classList.contains('ws-dark')));
- el('workspace-page').textContent=({dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline',marketing:'Marketing',automation:'Automation'})[page]||'CRM';
+ el('workspace-page').textContent=({developer:'Developer Settings',dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline',marketing:'Marketing',automation:'Automation'})[page]||'CRM';
  const open=()=>{if(!dialog.open)dialog.showModal()}; el('quick-nav-open').addEventListener('click',open);
  document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}});
 }
@@ -597,6 +597,7 @@ async function integrationHealth() {
  const chip=(id,value,state)=>{el(id).textContent=value;el(id).dataset.health=state};
  await Promise.allSettled([
  api('settings').then(d=>chip('health-google',d.connected?'Connected':'Not connected',d.connected?'good':'warn')).catch(()=>chip('health-google','Unavailable','warn')),
+ api('developer/email').then(d=>chip('health-smtp',d.ready?'Enabled':'Blocked',d.ready?'good':'warn')).catch(()=>chip('health-smtp','Unavailable','warn')),
  api('email/settings').then(d=>chip('health-gmail',d.mailbox?'Connected':'Not connected',d.mailbox?'good':'warn')).catch(()=>chip('health-gmail','Unavailable','warn')),
  api('notifications').then(d=>{chip('health-email',d.emailEnabled?'Enabled':'Disabled',d.emailEnabled?'good':'warn');chip('health-sms',d.smsEnabled?'Enabled':'Disabled',d.smsEnabled?'good':'warn');const jobs=Array.isArray(d.jobs)?d.jobs:[];el('health-queue').textContent=jobs.length?jobs.map(j=>j.channel+' '+j.state+': '+j.count).join(' · '):'No notification jobs recorded.'}).catch(()=>{chip('health-email','Unavailable','warn');chip('health-sms','Unavailable','warn');el('health-queue').textContent='Notification status unavailable.'})
  ]);
@@ -671,7 +672,8 @@ workspaceUI();
 el(page).hidden = false;
 el(page + '-link').setAttribute('aria-current','page');
 try {
-  if (page === 'calendar') await calendarPage();
+  if (page === 'developer') await developerPage();
+  else if (page === 'calendar') await calendarPage();
   else if (page === 'conversations') await conversationsPage();
   else if (page === 'payments'){await Promise.allSettled([paymentsPage(),stripeBillingPage()]);}
   else if (page === 'dashboard') await dashboardPage();
@@ -681,7 +683,7 @@ try {
   else await contactsPage();
 } catch (error) {
   status({
-    calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status', marketing:'marketing-status', automation:'automation-status', pipeline:'pipeline-status', dashboard:'health-queue',
+    developer:'smtp-status',calendar:'schedule-status', conversations:'conversation-status', contacts:'import-status', payments:'subscription-status', marketing:'marketing-status', automation:'automation-status', pipeline:'pipeline-status', dashboard:'health-queue',
   }[page], error.message, true);
 }
 
@@ -763,9 +765,8 @@ async function stripeBillingPage(){
    const badge=make('span',pretty(r.status),'billing-state');box.append(badge);const actions=make('div',undefined,'billing-actions');
    const enabled=connection.connected&&connection.mode===r.mode;
    const add=(label,operation,description)=>{const b=make('button',label,'outline');b.type='button';b.disabled=!enabled;b.addEventListener('click',async()=>{if(operation!=='refresh'&&!window.confirm(description+'\n\n'+r.contact_name+' ('+r.contact_email+') · '+currency(r.amount_minor)+' · '+r.mode.toUpperCase()+' mode. Continue?'))return;b.disabled=true;try{await api('billing/action',{id:r.id,operation,confirmation:operation});status('billing-list-status','Billing record updated.');await load()}catch(e){status('billing-list-status',e.message,true)}finally{b.disabled=!enabled}});actions.append(b)};
-   if(!r.provider_id||r.status==='preparing_invoice')add(r.kind==='invoice'?'Create Stripe draft':'Create checkout link','prepare',r.kind==='invoice'?'Create a draft invoice in Stripe. Nothing is sent.':'Create a hosted subscription checkout link. It will not be sent automatically.');
-   if(r.kind==='invoice'&&r.status==='stripe_draft')add('Finalise invoice','finalize','Finalise this invoice in Stripe so it can be paid. This does not send it.');
-   if(r.kind==='invoice'&&r.status==='open'&&!r.sent_at)add('Send invoice','send','Send the Stripe invoice to this customer by email.');
+   if(!r.provider_id||r.status==='preparing_invoice')add(r.kind==='invoice'?'Create Stripe draft':'Create checkout link','prepare',r.kind==='invoice'?'Create a draft invoice in Stripe. Nothing is sent.':'Create a hosted subscription checkout link. An enabled billing workflow can queue the invitation.');
+   if(r.kind==='invoice'&&r.status==='stripe_draft')add('Finalise invoice','finalize','Finalise this invoice in Stripe so it can be paid. An enabled billing workflow can queue the invoice email.');
    if(r.provider_id)add('Refresh status','refresh','');
    if(r.kind==='subscription'&&r.subscription_id){
      const edit=make('button','Edit subscription','outline');edit.type='button';
@@ -915,7 +916,7 @@ async function refreshBillingNotices(){
   const s=await api('billing/notifications');
   statusNode.textContent=s.active?'Live customer delivery enabled':'Live delivery paused · Stripe test events are verified without sending';
   const checks=el('billing-notice-connections');checks.replaceChildren();
-  for(const [label,ok] of [['Stripe sandbox',s.testConnected],['Live Stripe access',s.liveConfigured],['Live webhook',s.webhookConfigured],['Customer portal',s.portalConfigured],['Gmail connection',s.mailConnected],['Approved sender',s.mailboxMatches]])checks.append(node('span',label+' · '+(ok?'Ready':'Pending'),ok?'notice-ready':'notice-pending'));
+  for(const [label,ok] of [['Stripe sandbox',s.testConnected],['Live Stripe access',s.liveConfigured],['Live webhook',s.webhookConfigured],['Customer portal',s.portalConfigured],['SMTP delivery',s.mailConnected],['Approved sender',s.mailboxMatches]])checks.append(node('span',label+' · '+(ok?'Ready':'Pending'),ok?'notice-ready':'notice-pending'));
   el('billing-notice-counts').textContent=(s.counts.length?s.counts.map(c=>c.mode+' '+c.state+': '+c.count).join(' · '):'No billing email events yet')+(s.scanError?' · '+s.scanError:'');
   if(!grid)return;
   grid.replaceChildren();for(const t of s.templates){
@@ -1181,7 +1182,7 @@ async function automationPage(){
   status('automation-form-status','');controls();filters();el('automation-name').focus();
  }
  async function load(id){const data=await api('automation/definitions');rows=data.definitions;triggers=data.triggers;
- const jobs=el('automation-crm-jobs');jobs.replaceChildren();el('automation-crm-review').hidden=true;el('automation-crm-status').textContent=(data.deliveryEnabled?'CRM email enabled; individual approval required.':'CRM email delivery disabled.')+(!data.campaignEnabled?' Campaign delivery disabled.':'')+' '+(data.alerts||0)+' failed jobs require attention.';
+ const jobs=el('automation-crm-jobs');jobs.replaceChildren();el('automation-crm-review').hidden=true;el('automation-crm-status').textContent=(data.deliveryEnabled?'CRM email enabled; individual approval required.':'CRM email blocked. Check Developer Settings → Email and the approved sender.')+(!data.campaignEnabled?' Campaign delivery disabled.':'')+' '+(data.alerts||0)+' failed jobs require attention.';
  for(const j of data.jobs||[]){const line=marketingNode('div',j.trigger+' · '+j.state+' · '+(j.reason||'')+' · '+new Date(j.due_at).toLocaleString('en-GB'));
   if(j.state==='held'){const b=marketingNode('button','Review email','outline');b.type='button';b.onclick=()=>run(async()=>{const v=await api('automation/crm-job-review?'+new URLSearchParams({id:j.id}));el('automation-crm-review').hidden=false;el('automation-crm-recipient').textContent=v.recipient||'Recipient no longer eligible';el('automation-crm-subject').textContent=v.subject||'';el('automation-crm-body').textContent=v.body||'';el('automation-crm-approve').disabled=!v.eligible||!data.deliveryEnabled||(j.trigger==='marketing.step'&&!data.campaignEnabled);el('automation-crm-approve').onclick=()=>run(async()=>{if(!confirm('Approve this exact email to the shown recipient?'))return;await api('automation/crm-approve',{id:j.id,confirmation:'APPROVE EMAIL'});el('automation-crm-review').hidden=true;await load(current?.id)})});line.append(b)}jobs.append(line)}
  options(el('automation-trigger'),triggers.map(t=>[t.id,t.label]));options(el('automation-template'),[['','Choose a template'],...items.map(t=>[t.id,t.name])]);if(id){const d=rows.find(x=>x.id===id);if(d){if(d.status==='archived')el('automation-filter').value='all';edit(d)}}else filters()}
@@ -1206,4 +1207,50 @@ async function automationPage(){
   if(target==='new')edit(null);
   else if(target&&rows.some(r=>r.id===target))edit(rows.find(r=>r.id===target));
  }
+}
+
+async function developerPage(){
+  const form=el('smtp-form'), verify=el('smtp-verify'), test=el('smtp-test');
+  const endpoint='developer/email';
+  function render(data){
+    for(const name of ['host','port','encryption','senderName','sender','replyTo']){
+      if(data[name]!==undefined)form.elements[name].value=data[name];
+    }
+    for(const name of ['username','password']){
+      form.elements[name].value='';
+      form.elements[name].placeholder=data.stored?'Stored securely':'';
+    }
+    status('smtp-connection',data.connection);
+    status('smtp-delivery',data.delivery,!data.ready);
+    verify.disabled=!data.stored;
+    test.disabled=!data.testEnabled;
+  }
+  async function run(data){
+    const fields=[...form.elements,verify,test];
+    fields.forEach(field=>field.disabled=true);
+    status('smtp-status','Working…');
+    try{
+      const result=await api(endpoint,data);
+      render(result);
+      status('smtp-status',({save:'Configuration saved.',verify:'Connection verified.',test:'SMTP accepted the owner test. Check the owner inbox.'})[data.action]);
+    }catch(error){
+      status('smtp-status',error.message,true);
+      if(data.action!=='save')render(await api(endpoint));
+    }finally{
+      for(const field of form.elements)field.disabled=false;
+    }
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const values=Object.fromEntries(new FormData(form));
+    run({...values,port:Number(values.port),action:'save'});
+  };
+  form.oninput=()=>{verify.disabled=test.disabled=true;status('smtp-status','Save changes before testing.')};
+  form.elements.encryption.onchange=()=>{form.elements.port.value=form.elements.encryption.value==='TLS'?465:587};
+  verify.onclick=()=>run({action:'verify'});
+  test.onclick=()=>{
+    if(confirm('Send one SMTP test email to the approved owner?'))
+      run({action:'test',confirmation:'SEND TEST',requestId:crypto.randomUUID()});
+  };
+  render(await api(endpoint));
 }

@@ -71,16 +71,21 @@ export function statistics(db,query={},now=Date.now()){
     current:accumulator(),previous:accumulator(),
     byType:Object.fromEntries(kindNames.map(k=>[k,accumulator()]))
   }));
-  // Optional read-only integration. No provider tracking is installed or enabled here.
+  // Combine authenticated SMTP evidence with any installed read-only integration.
   // Grouping prevents duplicate callback rows from inflating the send denominator.
   const tracked=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='marketing_provider_outcomes' AND type IN ('view','table')").get();
   const join=tracked?`LEFT JOIN (
     SELECT kind,send_id,${outcomes.map(k=>'MAX('+k+') AS '+k).join(',')}
     FROM marketing_provider_outcomes GROUP BY kind,send_id
   ) p ON s.kind=p.kind AND s.send_id=p.send_id`:'';
+  const smtp=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='smtp_outcomes'").get();
+  const evidence=outcomes.map(k=>tracked&&smtp?
+    `CASE WHEN p.${k}=1 THEN 1 ELSE COALESCE(m.${k},p.${k}) END AS ${k}`:
+    (smtp?'m.':'p.')+k);
+  const smtpJoin=smtp?'LEFT JOIN smtp_outcomes m ON m.send_id=s.send_id':'';
   const sql=sends+` SELECT s.campaign_id,s.title,s.kind,s.sent_at,s.step
-    ${tracked?','+outcomes.map(k=>'p.'+k).join(','):''}
-    FROM sends s ${join} WHERE s.sent_at>=? AND s.sent_at<?
+    ${tracked||smtp?','+evidence.join(','):''}
+    FROM sends s ${join} ${smtpJoin} WHERE s.sent_at>=? AND s.sent_at<?
     AND (?='all' OR s.kind=?) AND (?='' OR s.campaign_id=?)`;
   for(const row of db.prepare(sql).iterate(priorStart,upper,type,type,campaign,campaign)){
     if(row.sent_at<lower){

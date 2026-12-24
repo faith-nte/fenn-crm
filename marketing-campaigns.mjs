@@ -305,7 +305,7 @@ export function campaignEligible(db,j){
 }
 
 // Synchronous native outbox handler. A pinned, held job reuses approval,
-// Gmail reservation, opt-out rechecks and retry policy from CRM automation.
+// SMTP reservation, opt-out rechecks and retry policy from CRM automation.
 export function handleCampaignStep(db,event,_key,at){
   const x=db.prepare('SELECT * FROM marketing_dispatch WHERE event_id=?').get(event.eventId);
   if(!x||x.event_id!==event.recordId)fail('Campaign step unavailable');

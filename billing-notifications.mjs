@@ -57,14 +57,14 @@ export function billingNoticeConfig(env=process.env){
  accountId:env.STRIPE_BILLING_NOTICES_LIVE_ACCOUNT||'',portal:safeStripeLink(env.STRIPE_BILLING_NOTICES_LIVE_PORTAL,'portal'),
  enabled:env.CRM_BILLING_EMAIL==='1',mailbox:norm(env.CRM_BILLING_EMAIL_EXPECTED_MAILBOX),start:Number(env.CRM_BILLING_EMAIL_START||0)};
 }
-export function billingNotificationService(db,{config,live=billingNoticeConfig(),mail,gmail,requests={},customerPortal,now=()=>Date.now()}){
+export function billingNotificationService(db,{config,live=billingNoticeConfig(),mail,requests={},customerPortal,now=()=>Date.now()}){
  const cfgs={test:{...config,mode:'test',portal:null},live};
  if(config.mode==='live')cfgs.test.configured=false;
  const transport=mode=>{const req=requests[mode]||stripeTransport(cfgs[mode]);return (method,path,...args)=>{if(method!=='GET')throw Error('Billing notifications have read-only Stripe access');return req(method,path,...args)}};
  let busy=false,lastScan=0,scanError=null;
  const account=async mode=>{const cfg=cfgs[mode];if(!cfg.configured)throw Error('Stripe access not configured');
  const a=await transport(mode)('GET','/account');if(!remoteId(a.id,'acct_')||(mode==='live'&&a.id!==cfg.accountId))throw Error('Stripe account not verified');return a.id};
- const active=()=>live.enabled&&live.configured&&live.webhookConfigured&&!!live.portal&&remoteId(live.accountId,'acct_')&&live.start>0&&live.start<=now()&&emailOk(live.mailbox)&&norm(gmail.mailbox())===live.mailbox;
+ const active=()=>live.enabled&&live.configured&&live.webhookConfigured&&!!live.portal&&remoteId(live.accountId,'acct_')&&live.start>0&&live.start<=now()&&emailOk(live.mailbox)&&norm(mail.mailbox())===live.mailbox;
  function insert(mode,a,type,p,period=0,recordId=null,eventAt=now()){
   if(!['test','live'].includes(mode)||!remoteId(a,'acct_')||!triggerDefinitions.some(x=>x.id===type))return;
   if(mode==='live'&&(!active()||a!==live.accountId))return;
@@ -220,10 +220,10 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
    if(j.mode==='test'){update(j,'simulated','Verified test event; no email sent');return}
    if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='contact_preferences'").get()&&!communicationAllowed(db,d.contact.id,'email','transactional',d.contact.email)){update(j,'skipped','Communication preference suppresses email');return}
    if(j.body&&(j.contact_id!==d.contact.id||norm(j.recipient)!==norm(d.contact.email)||j.subject!==d.template.subject||j.body!==d.template.body)){update(j,'uncertain','Customer or billing details changed after delivery was reserved');return}
-   // Persist exact text and recipient before the Gmail delivery reservation.
+   // Persist exact text and recipient before the SMTP delivery reservation.
    db.prepare("UPDATE billing_notice_jobs SET state='sending',contact_id=?,recipient=?,subject=?,body=? WHERE key=?").run(d.contact.id,d.contact.email,d.template.subject,d.template.body,j.key);
    audit(db,j,'sending','Delivery reserved',now());
-   await mail.send({requestId:uuid(j.key),contactId:d.contact.id,expectedRecipient:d.contact.email,expectedMailbox:live.mailbox,...d.template});
+   await mail.send({requestId:uuid(j.key),sendId:j.key,contactId:d.contact.id,expectedRecipient:d.contact.email,expectedMailbox:live.mailbox,...d.template});
    update(j,'sent');
   }catch{update(j,j.attempts>=4?'uncertain':'pending','Delivery or verification failed; retry uses the same message ID',Math.min(3600000,60000*2**j.attempts))}
  }
@@ -260,7 +260,7 @@ export function billingNotificationService(db,{config,live=billingNoticeConfig()
  }
  function status(){
   const sample={name:'Alex',service:'Website maintenance',amount:15000,cycle:'month',reference:'EXAMPLE-001',due:Math.floor(now()/1000)+7*DAY,paid:Math.floor(now()/1000),link:'[Secure Stripe payment link]',portal:'[Secure Stripe customer portal link]'};
-  return {active:active(),testConnected:!!cfgs.test.configured,liveConfigured:live.configured,webhookConfigured:live.webhookConfigured,portalConfigured:!!live.portal,mailConnected:!!gmail.mailbox(),mailboxMatches:!!live.mailbox&&norm(gmail.mailbox())===live.mailbox,lastScan,scanError,counts:db.prepare('SELECT mode,state,count(*) AS count FROM billing_notice_jobs GROUP BY mode,state').all(),templates:triggerDefinitions.map(t=>{const selected=chooseTemplate(db,t.id);return {...t,...renderTemplate(selected?.template||t,sample)}}),workflows:workflows(db)};
+  return {active:active(),testConnected:!!cfgs.test.configured,liveConfigured:live.configured,webhookConfigured:live.webhookConfigured,portalConfigured:!!live.portal,mailConnected:!!mail.mailbox(),mailboxMatches:!!live.mailbox&&norm(mail.mailbox())===live.mailbox,lastScan,scanError,counts:db.prepare('SELECT mode,state,count(*) AS count FROM billing_notice_jobs GROUP BY mode,state').all(),templates:triggerDefinitions.map(t=>{const selected=chooseTemplate(db,t.id);return {...t,...renderTemplate(selected?.template||t,sample)}}),workflows:workflows(db)};
  }
  return {captureStripeEvent,captureAction,liveWebhook,tick,status,active};
 }

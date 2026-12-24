@@ -95,13 +95,13 @@ export function chooseTemplate(db,type,recordId){
 }
 export function audit(db,j,state,reason,at=Date.now()){db.prepare('INSERT INTO native_automation_audit(job_key,trigger,state,reason,created_at) VALUES(?,?,?,?,?)').run(j.key,j.type,state,reason??null,at)}
 export function automationHistory(db){return db.prepare('SELECT trigger,state,reason,created_at FROM native_automation_audit ORDER BY id DESC LIMIT 300').all()}
-export async function controlledTestSend(db,{templateId,version,requestId,confirmation}, {mail,gmail,enabled=false,recipient=''}){
- if(!enabled||confirmation!=='SEND TEST'||!recipient||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId||'')||gmail.mailbox()?.toLowerCase()!==recipient.toLowerCase())throw Error('Controlled test delivery is not enabled for the approved owner mailbox');
+export async function controlledTestSend(db,{templateId,version,requestId,confirmation}, {mail,owner,enabled=false,recipient=''}){
+ if(!enabled||confirmation!=='SEND TEST'||!recipient||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId||'')||!mail.mailbox()||owner?.toLowerCase()!==recipient.toLowerCase())throw Error('Controlled test delivery is not enabled for the approved owner mailbox');
  const matches=db.prepare('SELECT id FROM contacts WHERE lower(trim(email))=lower(trim(?))').all(recipient);
  if(matches.length!==1)throw Error('Approved owner must have exactly one linked CRM contact');
  const t=templateVersion(db,templateId,version),m=renderTemplate(t,sampleContext);
  const j={key:'test:'+requestId,type:'owner_test'};
  audit(db,j,'pending','Owner-controlled test requested');
- try{const result=await mail.send({requestId,contactId:matches[0].id,expectedRecipient:recipient,expectedMailbox:recipient,subject:'[CRM TEST] '+m.subject.slice(0,189),body:m.body});audit(db,j,'sent','Owner test confirmed');return result}
+ try{const result=await mail.send({requestId,contactId:matches[0].id,expectedRecipient:recipient,expectedMailbox:mail.mailbox(),sendId:null,subject:'[CRM TEST] '+m.subject.slice(0,189),body:m.body});audit(db,j,'sent','Owner test accepted by SMTP');return result}
  catch(e){audit(db,j,'uncertain','Owner test failed or unconfirmed');throw e}
 }

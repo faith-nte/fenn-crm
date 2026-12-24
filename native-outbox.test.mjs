@@ -172,7 +172,7 @@ test('handler rollback, exponential delays, bounded attempts, redacted history a
 
 test('native dispatch releases the existing pinned job once, preserving cancellation and duplicate protection',t=>{
   const {db}=fixture(t);
-  const service=billingNotificationService(db,{config:{mode:'test',configured:false},gmail:{mailbox:()=>''}});
+  const service=billingNotificationService(db,{config:{mode:'test',configured:false},mail:{mailbox:()=>''}});
   const emit=type=>service.captureStripeEvent({type,created:Math.ceil(Date.now()/1000),livemode:false,
     data:{object:{id:'in_Example'}}},'acct_Example');
   emit('invoice.finalized'); emit('invoice.finalized');

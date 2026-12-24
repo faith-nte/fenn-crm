@@ -199,7 +199,7 @@ export async function runCrmAutomation(db,{mail,mailbox,approvedMailbox='',enabl
  }
  if(!recheck(db,j,clock())||address(mailbox?.())!==address(approvedMailbox)){finish(db,j,'cancelled','Eligibility changed',clock());continue}
  await mail.send({requestId:j.id,contactId:j.contact_id,expectedRecipient:c.email,expectedMailbox:approvedMailbox,category:j.category,subject:j.subject,body:j.body});
- finish(db,j,'sent','Provider confirmed',clock());
+ finish(db,j,'sent','Provider accepted submission',clock());
  }catch{const attempt=j.attempts+1;finish(db,j,attempt>=4?'failed':'pending',attempt>=4?'Delivery unconfirmed; owner review required':'Retry using same request ID',clock(),clock()+MIN*2**(attempt-1))}
  }
 }

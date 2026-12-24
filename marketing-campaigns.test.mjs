@@ -140,3 +140,44 @@ test('rejects mismatched templates, invalid delays, empty schedules and stale ve
   saveTemplate(db,{...tpl,expectedVersion:1,body:'Replacement'});
   assert.throws(()=>start(id),/changed/);
 });
+
+test('approved campaign waits for SMTP and records only authenticated delivery evidence',async t=>{
+  const {smtpService,postmarkEvent}=await import('./smtp.mjs');
+  const {statistics}=await import('./marketing-stats.mjs');
+  const {db,contact,draft,start,tick,jobs,approve}=fixture(t);
+  contact('owner');
+  const id=draft({});
+  start(id);tick(10);tick();
+  approve(jobs()[0]);
+  const calls=[];
+  const secret=crypto.randomUUID();
+  const env={CRM_SMTP_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+    CRM_SMTP_HOSTS:'relay.example.invalid',CRM_SMTP_OWNER:'owner@example.invalid',
+    CRM_SMTP_ENABLED:'1',CRM_SMTP_TEST:'1',CRM_POSTMARK_WEBHOOK_SECRET:secret};
+  const mail=smtpService(db,{env,resolve:async()=>[{address:'8.8.8.8'}],createTransport:()=>({
+    verify:async()=>true,sendMail:async m=>{calls.push(m);return {accepted:[m.to.address]}}
+  })});
+  const sender='sender@example.invalid';
+  const now=jobs()[0].next_at+100;
+  const run=()=>runCrmAutomation(db,{mail,mailbox:mail.mailbox,enabled:true,campaignEnabled:true,
+    approvedMailbox:sender,clock:()=>now});
+  await run();
+  assert.equal(calls.length,0);
+  assert.equal(jobs()[0].attempts,0);
+  mail.save({host:env.CRM_SMTP_HOSTS,port:465,encryption:'TLS',username:'synthetic',password:'synthetic',
+    senderName:'Demo',sender,replyTo:sender});
+  await mail.verify();
+  await mail.ownerTest({confirmation:'SEND TEST',requestId:crypto.randomUUID()});
+  await run();await run();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].to.address,'alex@example.invalid');
+  assert.equal(jobs()[0].state,'sent');
+  assert.equal(db.prepare('SELECT count(*) n FROM gmail_delivery').get().n,0);
+  const metrics=()=>statistics(db,{campaign:id},now).current;
+  assert.equal(metrics().sent,1);
+  assert.equal(metrics().delivered,null);
+  postmarkEvent(db,'Basic '+Buffer.from('fenn:'+secret).toString('base64'),
+    {RecordType:'Delivery',Metadata:{fenn:calls[1].headers['X-PM-Metadata-fenn']}},secret);
+  assert.equal(metrics().delivered,1);
+  assert.equal(metrics().opened,null);
+});
