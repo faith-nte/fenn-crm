@@ -1,0 +1,513 @@
+#graph-workspace:has(.fs-panel) {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  overflow: auto;
+}
+body:has(.fs-panel) {
+  overflow: hidden;
+}
+#graph-workspace:has(.fs-panel)
+  > :is(.section-heading:first-child, .wf-tabs:nth-child(2)) {
+  display: none;
+}
+#graph-workspace:has(.fs-panel) > p {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  background: #40262d;
+  color: white;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 14px;
+}
+#graph-workspace:has(.fs-panel) > .section-heading:not(:first-child) {
+  margin: 0;
+  align-items: center;
+  padding: 12px 20px;
+  justify-content: start;
+  gap: 12px;
+}
+#graph-workspace:has(.fs-panel) h2 {
+  font-size: 19px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 33vw;
+}
+#graph-workspace:has(.fs-panel) > .wf-tabs:not(:nth-child(2)) {
+  padding: 0 20px;
+  gap: 20px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+#graph-workspace:has(.fs-panel) > .wf-tabs button {
+  min-height: 39px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  padding: 0 2px;
+  white-space: nowrap;
+  border-radius: 0;
+}
+#graph-workspace:has(.fs-panel) > .wf-tabs button.wf-selected {
+  box-shadow: inset 0 -3px #814656;
+}
+#graph-workspace:has(.fs-panel) .wf-controls {
+  margin: 0 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+#graph-workspace:has(.fs-panel) :is(.wf-controls, .section-heading) > button {
+  min-height: 36px;
+  font-size: 13px;
+  padding: 6px 12px;
+}
+#graph-workspace .fs-panel {
+  display: flex;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  min-height: 430px;
+  border-radius: 0;
+  overflow: hidden;
+}
+.fs-studio {
+  display: flex;
+  width: 100%;
+  color: #332631;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.fs-board {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: #f8f7f6;
+}
+.fs-studio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  color: inherit;
+  font: inherit;
+  padding: 5px;
+  background: white;
+  border: 1px solid #e5e1e1;
+  gap: 6px;
+}
+.fs-studio button:hover:not(:disabled) {
+  background: #f6f0ef;
+  border-color: #bc9da4;
+}
+.fs-studio button svg {
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.fs-studio .react-flow__controls {
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px #44253113;
+}
+.fs-studio .react-flow__controls button {
+  border-radius: 0;
+  width: 35px;
+  height: 34px;
+}
+.fs-studio .react-flow__node-step {
+  width: max-content;
+}
+.fs-node {
+  width: 264px;
+  height: 86px;
+  border: 1px solid #d9d3d4;
+  border-radius: 14px;
+  background: white;
+  box-shadow:
+    0 3px 7px #34202c09,
+    0 1px 2px #34202c0b;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  position: relative;
+  text-align: left;
+}
+.fs-node:hover,
+.fs-node.active {
+  border-color: #865263;
+  box-shadow: 0 0 0 3px #87526320;
+}
+.fs-node.finish {
+  width: 156px;
+  justify-content: center;
+  height: 40px;
+  border-radius: 22px;
+  color: #675f67;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fs-copy {
+  min-width: 0;
+  flex: 1;
+}
+.fs-copy > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-copy small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #796871;
+}
+.fs-copy strong {
+  font-size: 14px;
+  margin: 3px 0 1px;
+}
+.fs-copy span,
+.fs-studio aside p,
+.fs-studio details {
+  font-size: 12px;
+  color: #716871;
+}
+.fs-grip,
+.fs-list button > svg {
+  color: #aaa1a5;
+}
+.fs-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 11px;
+}
+.fs-icon.blue {
+  background: #eaf2ff;
+  color: #3266b6;
+}
+.fs-icon.plum {
+  background: #f4e8eb;
+  color: #884661;
+}
+.fs-icon.green {
+  background: #e2f5ef;
+  color: #14705c;
+}
+.fs-icon.amber {
+  background: #fff1d9;
+  color: #9e5c12;
+}
+.fs-icon.purple {
+  background: #efeaff;
+  color: #744db6;
+}
+.fs-icon.red {
+  background: #fdebea;
+  color: #aa393b;
+}
+.fs-node .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  background: #a4989d;
+  border: 1.5px solid white;
+}
+.fs-node .react-flow__handle-right.target:not(.connectable) {
+  opacity: 0;
+  pointer-events: none;
+}
+.fs-node .react-flow__handle-right.connectable {
+  width: 15px;
+  height: 15px;
+  background: #ae644b;
+  z-index: 3;
+  cursor: crosshair;
+}
+.fs-node .react-flow__handle-right.target.connectable {
+  background: #137660;
+  box-shadow: 0 0 0 6px #13766022;
+  top: 26%;
+}
+.fs-node:not(:has(.fs-no)) .react-flow__handle-right.target {
+  top: 50%;
+}
+.fs-node:has(.fs-no) .react-flow__handle-right.target {
+  top: 26%;
+}
+.fs-node:has(.fs-no) .source.react-flow__handle-right {
+  top: 61%;
+}
+.fs-node .fs-no,
+.fs-insert span {
+  position: absolute;
+  font-size: 11px;
+  font-weight: 700;
+  background: #f8f7f6;
+}
+.fs-node .fs-no {
+  right: -37px;
+  top: calc(61% - 21px);
+  color: #9d5136;
+}
+.fs-insert {
+  position: absolute;
+  pointer-events: all;
+  display: flex;
+  align-items: center;
+}
+.fs-insert span {
+  right: 35px;
+  color: #14705c;
+}
+.fs-insert button {
+  min-height: 26px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  padding: 0;
+  box-shadow: 0 1px 3px #40262d0d;
+  border-color: #cfc5ca;
+  color: #704256;
+}
+.fs-studio .over,
+.fs-insert button:hover {
+  outline: 3px solid #85536c55;
+}
+.fs-history,
+.fs-count {
+  position: absolute;
+  top: 16px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.fs-history {
+  left: 16px;
+}
+.fs-count {
+  right: 16px;
+  font-size: 12px;
+  color: #6d6268;
+  background: white;
+  border: 1px solid #e8e3e4;
+  padding: 6px 10px;
+  border-radius: 20px;
+}
+.fs-studio aside {
+  width: 304px;
+  border-left: 1px solid #e7e1e2;
+  padding: 21px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  background: white;
+  overflow: auto;
+  align-items: stretch;
+}
+.fs-heading,
+.fs-edit,
+.fs-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+.fs-studio aside p {
+  line-height: 1.55;
+  margin: 0;
+  font-size: 13px;
+}
+.fs-search {
+  position: relative;
+}
+.fs-search svg {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  color: #806e78;
+}
+.fs-studio .fs-search input {
+  padding-left: 36px;
+}
+.fs-studio :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  font-weight: 400;
+  font-size: 14px;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.fs-list {
+  display: grid;
+  gap: 7px;
+}
+.fs-list button {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: start;
+  gap: 10px;
+  cursor: grab;
+  padding: 8px;
+}
+.fs-list button > svg {
+  margin-left: auto;
+}
+.fs-list .fs-icon {
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+}
+.fs-studio fieldset {
+  display: grid;
+  gap: 17px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.fs-studio fieldset label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fs-tools .fs-danger {
+  margin-left: auto;
+  color: #a02f37;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.fs-studio button.fs-done {
+  background: #603943;
+  color: white;
+  min-height: 38px;
+}
+.fs-studio button.fs-done:hover:not(:disabled) {
+  background: #40262d;
+}
+.fs-studio [role="alert"] {
+  font-size: 13px;
+  color: #9d3328;
+  background: #fff0e8;
+  padding: 10px;
+  border-radius: 8px;
+}
+@media (max-width: 760px) {
+  .fs-studio {
+    flex-direction: column;
+  }
+  .fs-board {
+    min-height: 300px;
+  }
+  .fs-studio aside {
+    width: 100%;
+    border-top: 1px solid #e7e1e2;
+    padding: 12px;
+    max-height: 36vh;
+    gap: 9px;
+  }
+  .fs-list {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  }
+  .fs-list button > svg {
+    display: none;
+  }
+  #graph-workspace:has(.fs-panel) > .section-heading:not(:first-child) {
+    padding: 8px;
+    gap: 6px;
+  }
+  #graph-workspace:has(.fs-panel) .wf-controls {
+    flex-wrap: nowrap;
+    overflow: auto;
+    max-width: 100%;
+  }
+  #graph-workspace:has(.fs-panel) > .wf-tabs:not(:nth-child(2)) {
+    padding: 0 10px;
+    gap: 14px;
+  }
+  #graph-workspace .fs-panel {
+    min-height: 500px;
+  }
+}
+#graph-workspace:has(.fs-panel) .wf-controls button {
+  white-space: nowrap;
+  flex: none;
+}
+@media (max-width: 760px) {
+  .fs-studio .react-flow__controls {
+    display: flex;
+    left: 5px;
+    bottom: 3px;
+    margin: 0;
+  }
+  .fs-studio .react-flow__controls button {
+    width: 30px;
+    height: 30px;
+  }
+  .fs-studio .fs-history {
+    top: 8px;
+    left: 8px;
+  }
+  .fs-count {
+    top: 8px;
+  }
+}
+.fs-list button {
+  touch-action: pan-y;
+  user-select: none;
+}
+.fs-studio .fs-list button > svg {
+  touch-action: none;
+  pointer-events: auto;
+}
+.fs-ghost {
+  position: fixed;
+  z-index: 15;
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-3deg);
+  background: white;
+  box-shadow: 0 8px 28px #42273d33;
+  border-radius: 12px;
+  padding: 8px 15px 8px 8px;
+  border: 1px solid #ba9da6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  #graph-workspace:has(.fs-panel) > .wf-tabs:not(:nth-child(2)) {
+    gap: 11px;
+    padding-inline: 8px;
+  }
+  #graph-workspace:has(.fs-panel) > .wf-tabs button {
+    font-size: 11px;
+  }
+  .fs-studio .fs-list button > svg {
+    display: block;
+    margin-left: auto;
+  }
+  .fs-list {
+    grid-template-columns: 1fr;
+  }
+}
