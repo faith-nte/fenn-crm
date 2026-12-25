@@ -55,8 +55,9 @@ export function communicationAllowed(db,id,channel,category='transactional',addr
  const c=db.prepare('SELECT email,phone FROM contacts WHERE id=?').get(id);
  const recipient=String(channel==='sms'&&category==='transactional'&&address!==undefined?address:c[channel==='email'?'email':'phone']??'').trim().toLowerCase();
  if(!recipient||(address!==undefined&&recipient!==String(address).trim().toLowerCase()))return false;
- if(category==='marketing'){
-  if(!exists(db,'marketing_permissions')||db.prepare('SELECT permitted FROM marketing_permissions WHERE contact_id=?').get(id)?.permitted!==1)return false;
+ if(category==='marketing'||category==='webcare-service'){
+  if(category==='webcare-service' && (channel!=='email'||!exists(db,'marketing_email_suppressions')))return false;
+  if(!exists(db,'marketing_permissions')||(category==='marketing' && db.prepare('SELECT permitted FROM marketing_permissions WHERE contact_id=?').get(id)?.permitted!==1))return false;
   if(channel==='email'&&exists(db,'marketing_email_suppressions')&&db.prepare('SELECT 1 FROM marketing_email_suppressions WHERE address_hash=?').get(hash(recipient)))return false;
   if(channel==='email'&&db.prepare('SELECT 1 FROM contacts c JOIN marketing_permissions p ON p.contact_id=c.id WHERE lower(trim(c.email))=? AND p.permitted=0').get(recipient))return false;
  }
