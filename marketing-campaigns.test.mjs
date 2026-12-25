@@ -151,7 +151,7 @@ test('approved campaign waits for SMTP and records only authenticated delivery e
   approve(jobs()[0]);
   const calls=[];
   const secret=crypto.randomUUID();
-  const env={CRM_SMTP_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+  const env={CRM_URL:'https://crm.example.com',CRM_UNSUBSCRIBE_VERIFIED:'1',CRM_SMTP_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
     CRM_SMTP_HOSTS:'relay.example.invalid',CRM_SMTP_OWNER:'owner@example.invalid',
     CRM_SMTP_ENABLED:'1',CRM_SMTP_TEST:'1',CRM_POSTMARK_WEBHOOK_SECRET:secret};
   const mail=smtpService(db,{env,resolve:async()=>[{address:'8.8.8.8'}],createTransport:()=>({
@@ -171,6 +171,7 @@ test('approved campaign waits for SMTP and records only authenticated delivery e
   await run();await run();
   assert.equal(calls.length,2);
   assert.equal(calls[1].to.address,'alex@example.invalid');
+  assert.equal(calls[1].headers['List-Unsubscribe-Post'],'List-Unsubscribe=One-Click');
   assert.deepEqual(calls[1].envelope.to,['alex@example.invalid','info@m.fenn.digital']);
   assert.equal(jobs()[0].state,'sent');
   assert.equal(db.prepare('SELECT count(*) n FROM gmail_delivery').get().n,0);

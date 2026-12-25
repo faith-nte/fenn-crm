@@ -1,5 +1,6 @@
 import {webcare} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
+import {unsubscribe} from './marketing-unsubscribe.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
 import {markConversationRead} from './conversations.mjs';
 import {statistics} from './marketing-stats.mjs';
@@ -191,6 +192,7 @@ const server = createServer(async (request, response) => {
   const path = url.pathname;
   const method = request.method;
   try {
+    if(path==='/unsubscribe')return await unsubscribe(db,url,request,response);
     if (protectedPath(path) && !await auth(request, response)) return;
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
