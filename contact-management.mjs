@@ -162,6 +162,9 @@ export function archiveContact(db,p,at=Date.now()){
 export function contactList(db,{q='',offset=0,tag='',listId='',archived=false}={}){
  const needle=String(q??'').trim().toLowerCase().slice(0,200);offset=Math.max(0,Math.min(Number.MAX_SAFE_INTEGER,parseInt(offset)||0));
  const list=listId?db.prepare('SELECT * FROM marketing_lists WHERE id=?').get(listId):null;if(listId&&!list)fail('Smart List not found');
+ const entry=list&&has(db,'marketing_list_rules')?db.prepare('SELECT definition FROM marketing_list_rules WHERE list_id=?').get(listId):null;
+ const tree=entry?validateRules(JSON.parse(entry.definition)):null;
+ if(tree)list.stage='';
  const where=['d.archived_at IS '+(archived?'NOT ':'')+'NULL'],args=[];
  for(const id of [tag,list?.tag?tagByName(db,list.tag)?.id||'missing':null]){
   if(!id)continue;
@@ -178,7 +181,7 @@ export function contactList(db,{q='',offset=0,tag='',listId='',archived=false}={
  }
  const from=' FROM contacts c LEFT JOIN contact_details d ON d.contact_id=c.id WHERE '+where.join(' AND ');
  const sql='SELECT c.*'+from+' ORDER BY c.name COLLATE NOCASE,c.id';
- if(!needle){
+ if(!needle&&!tree){
   const {total}=db.prepare('SELECT count(*) total'+from).get(...args);
   const contacts=db.prepare(sql+' LIMIT 50 OFFSET ?').all(...args,offset).map(c=>display(db,c));
   return {contacts,total,offset};
@@ -188,8 +191,9 @@ export function contactList(db,{q='',offset=0,tag='',listId='',archived=false}={
  const contacts=[];
  let total=0;
  for(const c of db.prepare(sql).iterate(...args)){
+  if(tree&&!matchesRules(db,c.id,tree))continue;
   const d=display(db,c);
-  if(![d.name,d.email,d.phone,d.company,...d.tags,...Object.values(d.customFields)].some(x=>String(x).toLowerCase().includes(needle)))continue;
+  if(needle&&![d.name,d.email,d.phone,d.company,...d.tags,...Object.values(d.customFields)].some(x=>String(x).toLowerCase().includes(needle)))continue;
   if(total++>=offset&&contacts.length<50)contacts.push(d);
  }
  return {contacts,total,offset};
@@ -214,4 +218,74 @@ export function contactDetail(db,id){
  activity:rows('contact_profile_audit','SELECT operation,at FROM contact_profile_audit WHERE contact_id=? ORDER BY id DESC LIMIT 100'),
  events:rows('native_outbox',"SELECT type,created_at,status FROM native_outbox WHERE record_id=? AND source IN ('contacts','conversations') ORDER BY created_at DESC LIMIT 100")
  };
+}
+
+// A single bounded predicate tree serves Contacts, campaign preview and dispatch.
+const dateFields=['created','appointmentDate','messageDate'];
+const fields=['name','email','phone','firstName','lastName','company','custom','tag','stage','search',
+ 'subscription','product','payment','appointment','channel','direction','consent','globalDnd',...dateFields];
+export function validateRules(tree){
+ let nodes=0;
+ function check(r,depth){
+  if(!r||typeof r!=='object'||++nodes>40||depth>4)fail('Invalid or excessive list rules');
+  if('rules' in r){
+   if(!['all','any'].includes(r.join)||!Array.isArray(r.rules)||!r.rules.length)fail('Add a rule to every group');
+   return {join:r.join,rules:r.rules.map(child=>check(child,depth+1))};
+  }
+  if(!fields.includes(r.field))fail('Unknown list field');
+  const value=str(r.value,200),key=r.field==='custom'?str(r.key,100):'';
+  if(!value||(r.field==='custom'&&!key))fail('Enter the field and value');
+  if(dateFields.includes(r.field)){
+   const date=new Date(value);
+   if(!['on','before','after'].includes(r.op)||!Number.isFinite(+date)||date.toISOString().slice(0,10)!==value)fail('Choose a valid date');
+  }else if(!['is','contains','is not'].includes(r.op))fail('Invalid comparison');
+  return {field:r.field,op:r.op,value,key};
+ }
+ return check(tree,0);
+}
+export function matchesRules(db,id,tree){
+ const d=display(db,read(db,id));
+ if(d.archivedAt)return false;
+ const column=sql=>db.prepare(sql).all(id).map(row=>row.v);
+ const cache=new Map();
+ function values(r){
+  const k=r.field;
+  if(k==='custom')return Object.hasOwn(d.customFields,r.key)?[d.customFields[r.key]]:[];
+  if(cache.has(k))return cache.get(k);
+  let v;
+  switch(k){
+   case 'tag': v=d.tags;break;
+   case 'search': v=[d.name,d.email];break;
+   case 'stage': v=column('SELECT stage v FROM opportunities WHERE contact_id=?');break;
+   case 'subscription': v=column("SELECT status v FROM stripe_billing_records WHERE mode='live' AND kind='subscription' AND contact_id=?")
+     .concat(column("SELECT status v FROM payment_subscriptions WHERE active_snapshot=1 AND contact_id=?"));break;
+   case 'product': v=column('SELECT product v FROM payment_subscriptions WHERE active_snapshot=1 AND contact_id=?');break;
+   case 'payment': v=column("SELECT status v FROM stripe_billing_records WHERE mode='live' AND kind='invoice' AND contact_id=?");break;
+   case 'appointment': v=column('SELECT state v FROM bookings WHERE contact_id=?');break;
+   case 'appointmentDate': v=column("SELECT starts v FROM bookings WHERE contact_id=? AND state='confirmed'");break;
+   case 'messageDate':case 'channel':case 'direction':
+    v=column('SELECT m.'+(k==='messageDate'?'sent_at':k)+' v FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.contact_id=?');break;
+   case 'globalDnd': {
+    const p=preferences(db,id);
+    v=[p.global||p.legacyGlobal?'enabled':'disabled'];break;
+   }
+   case 'consent': v=[communicationAllowed(db,id,'email','marketing',d.email)?'allowed':'blocked'];break;
+   case 'created': v=[d.createdAt];break;
+   default: v=[d[k]];
+  }
+  cache.set(k,v);return v;
+ }
+ function test(r){
+  if(r.rules)return r.join==='all'?r.rules.every(test):r.rules.some(test);
+  const v=values(r).filter(x=>x!=null&&x!=='');
+  if(dateFields.includes(r.field))return v.some(t=>{
+   if(!Number.isSafeInteger(t)||!Number.isFinite(+new Date(t)))return false;
+   const date=new Date(t).toISOString().slice(0,10);
+   return r.op==='on'?date===r.value:r.op==='before'?date<r.value:date>r.value;
+  });
+  const equal=x=>r.field==='tag'?tagsEqual(db,x,r.value):nameKey(x)===nameKey(r.value);
+  if(r.op==='is not')return (r.field==='tag'||v.length>0)&&!v.some(equal);
+  return v.some(x=>r.op==='is'?equal(x):nameKey(x).includes(nameKey(r.value)));
+ }
+ return test(tree);
 }
