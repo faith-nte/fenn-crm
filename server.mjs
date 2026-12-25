@@ -1,3 +1,4 @@
+import {billingCalendar} from './billing-calendar.mjs';
 import {webcare} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
@@ -92,6 +93,13 @@ processEvents();
 setInterval(processEvents,2000).unref();
 const noticeLiveConfig=billingNoticeConfig();
 const billingNotices=billingNotificationService(db,{config:billingConfig,live:noticeLiveConfig,mail:smtp});
+const calendarBilling=billingCalendar(db,{
+  billing,config:billingConfig,notices:{...billingNotices,accountId:noticeLiveConfig.accountId},
+  enabled:!demo&&(billingConfig.mode==='test'||process.env.CRM_ENABLE_BILLING_CALENDAR==='1'),
+  chargeEnabled:billingConfig.mode==='test'||process.env.STRIPE_ENABLE_SUBSCRIPTION_WRITES==='1',
+  allowed:(id,email)=>communicationAllowed(db,id,'email','transactional',email)
+});
+if(!demo)setInterval(()=>calendarBilling.tick().catch(()=>console.warn('Check billing calendar')),15000).unref();
 if(!demo)setInterval(()=>billingNotices.tick().catch(()=>console.warn('Billing notification worker failed; will retry')),30000).unref();
 async function verifyNotificationBooking(b) {
   const id=createHash('sha256').update('fenn-booking:'+b.id).digest('hex');
@@ -273,6 +281,7 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/automation/crm-job-review'){try{return json(response,crmJobReview(db,url.searchParams.get('id')))}catch{throw new BookingError(404,'Email job not found')}}
 
       if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
+      if(path==='/admin/api/billing/calendar')return json(response,calendarBilling.list());
       if(path==='/admin/api/billing/records')return json(response,billing.list());
 
       if(path==='/admin/api/growth/opportunities')return json(response,listOpportunities(db));
@@ -432,6 +441,12 @@ const server = createServer(async (request, response) => {
           if(payload.operation==='apply')return json(response,await subscriptionEditor.apply(payload));
           throw new Error('Invalid subscription editor operation.');
         }catch(e){throw new BookingError(400,e.message);}
+      }
+      if(path==='/admin/api/billing/calendar'){
+        if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
+        const payload=await input(request);
+        try{return json(response,await calendarBilling.change(payload))}
+        catch(e){throw new BookingError(400,e.message)}
       }
       if(path==='/admin/api/billing/draft'||path==='/admin/api/billing/action'){
         if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
