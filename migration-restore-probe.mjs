@@ -54,6 +54,7 @@ function probe(file, digest) {
         const table = '"'+name.replaceAll('"','""')+'"';
         const filter = {contacts:"source_id IS NULL OR source_id NOT GLOB 'probe_c*'",
           conversations:"id <> 'probe_t'",conversation_messages:"id <> 'probe_m'",
+          contact_details:"contact_id NOT IN (SELECT id FROM contacts WHERE source_id GLOB 'probe_c*')",
           contact_preferences:"contact_id NOT IN (SELECT id FROM contacts WHERE source_id GLOB 'probe_c*')",
           contact_preference_audit:"contact_id NOT IN (SELECT id FROM contacts WHERE source_id GLOB 'probe_c*')"}[name];
         if (['ghl_pipeline_archive','ghl_stage_archive','ghl_opportunity_archive'].includes(name))
@@ -85,6 +86,8 @@ function probe(file, digest) {
     assert.equal(fingerprint(),original);
     assert.equal(stage(opportunities).added,63);
     assert.equal(fingerprint(true),original);
+    if (all("SELECT name FROM sqlite_master WHERE name='contact_details'").length)
+      assert.equal(all("SELECT contact_id FROM contact_details WHERE contact_id IN (SELECT id FROM contacts WHERE source_id GLOB 'probe_c*')").length,5);
     assert.equal(count('contacts'),base+5);
     assert.equal(count('conversation_messages'),messages+1);
     assert.equal(all('SELECT contact_id FROM contact_preferences WHERE global_dnd=1 AND email_dnd=1 AND sms_dnd=1 AND contact_id IN (SELECT id FROM contacts WHERE source_id GLOB \'probe_c*\')').length,5);

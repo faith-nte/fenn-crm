@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stageMissing } from './migration-hold.mjs';
+import { atomic } from './store.mjs';
+import { stageMissing, historicalWrites } from './migration-hold.mjs';
 import { stagePipelines } from './migration-pipelines.mjs';
 import { importConversations, archivedEmailId } from './conversations.mjs';
 import { setPreferences, communicationAllowed } from './communication-policy.mjs';
@@ -33,16 +34,18 @@ function run(db,src) {
     .map(c=>[c.source_id,c.id]));
   check(Object.keys(dnd).every(id=>ids.has(id)), 'Foreign profile');
   let unknown = 0, globalDnd = 0;
-  for (const row of contacts) {
-    const id = ids.get(row.id), flags = dnd[row.id];
-    if (!flags || !['global','email','textMessages','callsVoicemail','GBP','inboundCallsAndSMS']
-      .every(k=>typeof flags[k]==='boolean')) unknown++;
-    if (flags?.global === true) globalDnd++;
-    // Until separate consent review, quarantine every source record on this scratch copy.
-    setPreferences(db,id,{global:true,email:true,sms:true},'isolated-rehearsal');
-    for (const channel of ['email','sms']) for (const kind of ['transactional','marketing','webcare-service'])
-      check(!communicationAllowed(db,id,channel,kind),'Unsafe preference');
-  }
+  atomic(db, () => historicalWrites(db, () => {
+    for (const row of contacts) {
+      const id = ids.get(row.id), flags = dnd[row.id];
+      if (!flags || !['global','email','textMessages','callsVoicemail','GBP','inboundCallsAndSMS']
+        .every(k=>typeof flags[k]==='boolean')) unknown++;
+      if (flags?.global === true) globalDnd++;
+      // Until separate consent review, quarantine every source record on this scratch copy.
+      setPreferences(db,id,{global:true,email:true,sms:true},'isolated-rehearsal');
+      for (const channel of ['email','sms']) for (const kind of ['transactional','marketing','webcare-service'])
+        check(!communicationAllowed(db,id,channel,kind),'Unsafe preference');
+    }
+  }));
   const email = db.prepare('SELECT message_id FROM conversation_email_links WHERE internet_id=?');
   const seen = new Map(), messageIds = new Set();
   let attachmentRefs = 0;
