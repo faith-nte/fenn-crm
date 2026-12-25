@@ -287,7 +287,7 @@ const server = createServer(async (request, response) => {
       if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
-      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+      if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/workflow-flow.js','/workflow-flow.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 
       if (path === '/admin/google/connect') return redirect(response, google.startAuthorization());
       if (path === '/admin/gmail/connect') return redirect(response, gmail.startAuthorization());
