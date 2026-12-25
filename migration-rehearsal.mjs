@@ -11,6 +11,7 @@ import { atomic } from './store.mjs';
 import { stageMissing, historicalWrites } from './migration-hold.mjs';
 import { stagePipelines } from './migration-pipelines.mjs';
 import { importConversations, archivedEmailId } from './conversations.mjs';
+import { compareMessages } from './migration-message-audit.mjs';
 import { setPreferences, communicationAllowed } from './communication-policy.mjs';
 
 const check = (ok,reason) => { if (!ok) throw Error(reason); };
@@ -60,13 +61,14 @@ function run(db,src) {
     check(m.attachments == null || Array.isArray(m.attachments),'Invalid attachments');
     attachmentRefs += m.attachments?.length || 0;
   }
+  const comparison = compareMessages(db,messages);
   const history = importConversations(db,messages,{insertOnly:true});
   const pipeline = stagePipelines(db,src);
   const contact = db.prepare('SELECT * FROM contacts WHERE id=?');
   check(before.every(c=>JSON.stringify(c)===JSON.stringify(contact.get(c.id))),'Existing contact changed');
   integrity(db);
   return {contactsAdded:result.added,independentOrUnlinked:before.filter(c=>!c.source_id).length,
-    unknown,globalDnd,history,pipeline,attachmentRefs};
+    unknown,globalDnd,comparison,history,pipeline,attachmentRefs};
 }
 export function rehearse(file,hash,input,inputHash) {
   for (const suffix of ['-wal','-journal','-shm']) check(!existsSync(file+suffix),'Require standalone backup');
