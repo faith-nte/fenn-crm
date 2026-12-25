@@ -101,3 +101,75 @@ test('tag and Smart List filters page consistently and support combined search',
  assert.equal(contactList(f.db,{...filter,q:'page50'}).total,1);
  assert.equal(new Set([...a.contacts,...b.contacts].map(c=>c.id)).size,51);
 });
+
+import {smartLists,campaignAction} from './marketing-campaigns.mjs';
+import {recordMarketingPermission} from './growth.mjs';
+import {setPreferences} from './communication-policy.mjs';
+const rule=(field,value,op='is',key='')=>({field,value,op,key});
+const all=(...rules)=>({join:'all',rules});
+const any=(...rules)=>({join:'any',rules});
+test('Smart Lists use shared nested filters, survive restart, edit, copy and delete without messaging',t=>{
+ const f=fixture(t),c=f.create(),post=a=>campaignAction(f.db,a);
+ const tree=all(rule('company','synth','contains'),any(rule('tag','Legacy'),rule('custom','webcare','is','plan')),rule('created','2000-01-01','after'));
+ const a=post({action:'listSave',name:'Plans',tree});
+ f.reopen();
+ assert.equal(smartLists(f.db)[0].count,1);
+ assert.equal(contactList(f.db,{listId:a.id}).contacts[0].id,c.id);
+ assert.equal(post({action:'listPreview',tree}).eligible,0);
+ recordMarketingPermission(f.db,c.id,true,'Synthetic');
+ assert.equal(post({action:'preview',listIds:[a.id]}).eligible.length,1);
+ setPreferences(f.db,c.id,{global:false,email:true,sms:false});
+ assert.equal(post({action:'listPreview',tree}).eligible,0);
+ assert.equal(post({action:'preview',listIds:[a.id]}).eligible.length,0);
+ const b=post({action:'listSave',name:'Renamed',tree,...a});
+ assert.throws(()=>post({action:'listDelete',...a}),/changed/);
+ const copy=post({action:'listSave',name:'Copy',tree});
+ assert.notEqual(copy.id,a.id);
+ post({action:'listDelete',...b});
+ assert.equal(smartLists(f.db).length,1);
+ assert.equal(f.db.prepare('SELECT count(*) n FROM marketing_dispatch').get().n,0);
+ assert.equal(f.db.prepare('PRAGMA foreign_key_check').all().length,0);
+});
+test('List preview pages members, refuses unbounded queries and does not infer creation dates',t=>{
+ const f=fixture(t);
+ for(let i=0;i<23;i++)f.create('Name'+i);
+ const preview=(tree,offset=0)=>campaignAction(f.db,{action:'listPreview',tree,offset});
+ const tree=all(rule('created','1999-01-01','after'),rule('name','QA','contains'));
+ assert.equal(preview(tree).rows.length,20);
+ assert.equal(preview(tree,20).rows.length,3);
+ for(const bad of [all(),all(all(all(all(all(tree))))),rule('archive','private'),rule('created','2025-02-29','on'),rule('custom','x')])
+  assert.throws(()=>preview(bad));
+});
+test('Active subscription, appointment and message changes are reflected immediately',t=>{
+ const f=fixture(t),c=f.create(),db=f.db;
+ db.prepare("INSERT INTO payment_subscriptions VALUES('p',?,'c','stripe','sub','active','Webcare','gbp',1500,'month',1,NULL,0,1)").run(c.id);
+ db.prepare("INSERT INTO conversations VALUES('conv',?)").run(c.id);
+ db.prepare("INSERT INTO conversation_messages VALUES('m','conv',?,'TYPE_EMAIL','inbound','sent','','','text/plain','[]')").run(Date.now());
+ db.prepare("INSERT INTO bookings VALUES('bk',?,'','','',1,2,0,2,'confirmed','test',1)").run(c.id);
+ const tree=all(rule('subscription','active'),rule('product','Webcare'),rule('direction','inbound'),rule('channel','TYPE_EMAIL'),rule('appointment','confirmed'));
+ const n=()=>campaignAction(db,{action:'listPreview',tree}).total;
+ assert.equal(n(),1);db.exec("UPDATE payment_subscriptions SET active_snapshot=0");assert.equal(n(),0);
+});
+
+import {importContacts} from './store.mjs';
+test('HighLevel rehearsal preserves source identities, DND and marketing restrictions across repeat imports',t=>{
+ const f=fixture(t),db=f.db;
+ const source=[{id:'qa1',email:'qa1@example.invalid',tags:[]},{id:'qa2',dnd:true,tags:[]},
+  {id:'qa3',tags:['non-medical']},{id:'qa4',tags:['trade-leads','week_3_6'],dndSettings:{Email:{status:'active'}}}];
+ const count=()=>db.prepare('SELECT count(*) n FROM contacts').get().n;
+ const before=count();
+ assert.equal(importContacts(db,source).added,4);
+ assert.equal(importContacts(db,source).added,0);
+ assert.equal(count(),before+4);
+ assert.throws(()=>importContacts(db,[source[0],source[0]]),/duplicate/);
+ const preview=tree=>campaignAction(db,{action:'listPreview',tree});
+ const group=all(rule('tag','non-medical','is not'),rule('globalDnd','disabled'));
+ assert.equal(preview(group).total,3);
+ assert.equal(preview(group).eligible,0);
+ assert.equal(preview(all(rule('tag','week_3_6'))).total,1);
+ const id=db.prepare("SELECT id FROM contacts WHERE source_id='qa4'").get().id;
+ recordMarketingPermission(db,id,true,'Synthetic QA');
+ assert.equal(preview(all(rule('tag','trade-leads'))).eligible,0);
+ assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+ assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});

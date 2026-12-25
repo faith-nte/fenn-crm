@@ -14,6 +14,7 @@ function fixture(kind='invoice'){
     if(method==='POST'){
       assert.ok(key);
       f.posts.push({path,body});
+      f.onPost?.(path);
       if(f.fail===path)throw Error('Lost response');
     }
     const customer={id:'cus_1',email:'demo@example.com',invoice_settings:{default_payment_method:'pm_1'}};
@@ -131,4 +132,42 @@ test('invoice edits and duplicate prevention are atomic',async()=>{
   await f.cal.tick();
   assert.equal(f.posts[0].body.days_until_due,7);
   assert.equal(f.posts[1].body.amount,1000);
+});
+test('a recovered processing claim stays held across restarts',async()=>{
+  const f=fixture();
+  await f.cal.change(f.p);
+  f.db.exec("UPDATE billing_calendar SET state='processing'");
+  f.at+=910000;
+  await f.make().tick();
+  await f.make().tick();
+  assert.equal(f.cal.list()[0].state,'review');
+  assert.deepEqual(f.posts,[]);
+});
+test('an expired worker cannot start a charge after price creation',async()=>{
+  const f=fixture('subscription');
+  await f.cal.change({...f.p,authorised:true});
+  f.onPost=()=>{f.at+=910000};
+  f.at+=60000;
+  await f.cal.tick();
+  assert.deepEqual(f.posts.map(p=>p.path),['/prices']);
+  assert.equal(f.cal.list()[0].state,'review');
+});
+test('a competing Stripe subscription during price creation blocks the charge',async()=>{
+  const f=fixture('subscription');
+  await f.cal.change({...f.p,authorised:true});
+  f.onPost=()=>{f.existing=[{status:'active'}]};
+  f.at+=60000;
+  await f.cal.tick();
+  assert.deepEqual(f.posts.map(p=>p.path),['/prices']);
+  assert.equal(f.cal.list()[0].state,'review');
+});
+test('suppression during invoice preparation blocks the remaining writes',async()=>{
+  const f=fixture();
+  await f.cal.change(f.p);
+  f.at+=60000;
+  f.onPost=()=>{f.ok=false};
+  await f.cal.tick();
+  assert.deepEqual(f.posts.map(p=>p.path),['/invoices']);
+  assert.equal(f.cal.list()[0].state,'review');
+  assert.deepEqual(f.notices,[]);
 });

@@ -30,8 +30,8 @@ export function billingCalendar(db,{billing,config,notices,allowed,enabled=false
     check(r);
     const account=(await request('GET','/account')).id;
     requireThat(/^acct_[A-Za-z0-9]+$/.test(account||''),'Invalid account');
+    requireThat(r.mode!=='live'||account===notices.accountId,'Billing sender account mismatch');
     if(r.kind==='invoice'){
-      requireThat(r.mode!=='live'||account===notices.accountId,'Billing sender account mismatch');
       return {account,customer:null,method:null};
     }
     const found=await request('GET','/customers',{email:r.email.trim(),limit:2});
@@ -97,13 +97,20 @@ export function billingCalendar(db,{billing,config,notices,allowed,enabled=false
     }catch(e){db.exec('ROLLBACK');throw e}
     return {state:'scheduled',due};
   }
+  function guard(j){
+    const current=record(j.id),claim=get(j.id);
+    requireThat(claim?.state==='processing'&&claim.revision===j.revision&&
+      now()-claim.updated<900000&&now()-j.due<3600000,'Claim expired');
+    check(current);
+    requireThat(norm(current.email)===j.recipient,'Recipient changed');
+  }
   async function start(r,j){
     const post=(path,body)=>request('POST',path,body,'calendar-'+j.account+'-'+r.id+path.replace('/','-'));
     const price=await post('/prices',{currency:'gbp',unit_amount:r.amount_minor,'recurring[interval]':r.period,'product_data[name]':r.description});
     requireThat(/^price_[A-Za-z0-9]+$/.test(price.id),'Invalid price');
-    const current=record(r.id);
-    check(current);
-    requireThat(norm(current.email)===j.recipient,'Recipient changed');
+    const verified=await verify(record(j.id));
+    requireThat(verified.account===j.account&&verified.customer===j.customer&&verified.method===j.method,'Payment details changed');
+    guard(j);
     const sub=await post('/subscriptions',{customer:j.customer,default_payment_method:j.method,
       'items[0][price]':price.id,off_session:true,payment_behavior:'error_if_incomplete',
       'metadata[fenn_billing_id]':r.id});
@@ -123,19 +130,20 @@ export function billingCalendar(db,{billing,config,notices,allowed,enabled=false
         requireThat(r.status==='local_draft'&&now()-j.due<3600000&&norm(r.email)===j.recipient,'Stale');
         const v=await verify(r);
         requireThat(v.account===j.account&&v.customer===j.customer&&v.method===j.method,'Billing identity changed');
+        guard(j);
         if(r.kind==='subscription'){
           requireThat(j.authorised_at,'Missing authorisation');
           await start(r,j);
           state='started';
         }else{
-          const invoice=await billing.runScheduledInvoice(r.id,j.account,j.recipient,()=>check(record(r.id)));
+          const invoice=await billing.runScheduledInvoice(r.id,j.account,j.recipient,()=>guard(j));
           requireThat(invoice.status==='open','Review invoice');
           notices.captureAction(invoice,'finalize');
           state='finalised';
         }
         note='';
       }catch{/* Do not automatically repeat a possibly successful provider write. */}
-      db.prepare('UPDATE billing_calendar SET state=?,note=?,updated=? WHERE id=?').run(state,note,now(),j.id);
+      db.prepare("UPDATE billing_calendar SET state=?,note=?,updated=? WHERE id=? AND state='processing' AND revision=?").run(state,note,now(),j.id,j.revision);
     }
   }
   return {change,list,tick};

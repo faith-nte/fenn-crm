@@ -99,6 +99,8 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
   try{
    let r=row(db,recordId);if(r.mode!==config.mode)fail('Record belongs to a different Stripe mode');
    const a=await account();if(r.account_id&&r.account_id!==a)fail('Record belongs to a different Stripe account');
+   r=row(db,recordId); // Re-read after awaiting Stripe. A schedule may have been cancelled.
+   if(r.status==='cancelled')fail('Cancelled schedule');
    if(operation==='refresh')return sync(r);
    if(schedule){
     schedule.check();
@@ -112,7 +114,9 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
     if(!r.customer_id)r=patch(db,r.id,{customer_id:await mappedCustomer(contact(db,r.contact_id),a)});
     else {const c=contact(db,r.contact_id),remote=await request('GET','/customers/'+remoteId(r.customer_id,'customer'));if(remote.deleted||remote.email?.trim().toLowerCase()!==c.email.trim().toLowerCase())fail('Stripe customer email differs from CRM; review the customer in Stripe.');}
     if(r.kind==='invoice'){
+     schedule?.check();
      if(!r.provider_id){const p=await request('POST','/invoices',{customer:r.customer_id,collection_method:'send_invoice',days_until_due:r.days_due,auto_advance:false,pending_invoice_items_behavior:'exclude',description:r.description,'metadata[fenn_billing_id]':r.id},key(a,r.mode,r.id,'invoice'));r=patch(db,r.id,{provider_id:remoteId(p.id,'invoice'),status:'preparing_invoice'});}
+     schedule?.check();
      if(!r.item_id){const p=await request('POST','/invoiceitems',{customer:r.customer_id,invoice:r.provider_id,amount:r.amount_minor,currency:'gbp',description:r.description},key(a,r.mode,r.id,'item'));if(!/^ii_[A-Za-z0-9]+$/.test(p.id||''))fail('Invalid invoice item response');r=patch(db,r.id,{item_id:p.id,status:'stripe_draft'});}
      return r;
     }
@@ -123,6 +127,7 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
    const c=contact(db,r.contact_id),remote=await request('GET','/customers/'+remoteId(r.customer_id,'customer'));if(remote.deleted||remote.email?.trim().toLowerCase()!==c.email.trim().toLowerCase())fail('Stripe customer email differs from CRM; review the customer in Stripe.');
    if(operation==='finalize'){
     if(r.status==='open'||r.status==='paid')return r;if(r.status!=='stripe_draft')fail('Only a Stripe draft can be finalised');
+    schedule?.check();
     await request('POST','/invoices/'+remoteId(r.provider_id,'invoice')+'/finalize',{auto_advance:false},key(a,r.mode,r.id,'finalize'));return sync(r);
    }
   }finally{locks.delete(recordId)}
