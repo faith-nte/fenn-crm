@@ -5,6 +5,7 @@ import guard
 
 root = Path(__file__).resolve().parents[1]
 render = runpy.run_path(str(root/'ops/render-launcher.py'))['render']
+subprocess.run([sys.executable, str(root/'ops/test-policy.py')], check=True)
 with tempfile.TemporaryDirectory() as directory:
     d = Path(directory)
     data = d/'data'
