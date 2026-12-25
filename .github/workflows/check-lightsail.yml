@@ -1,0 +1,42 @@
+name: Check Lightsail SSH
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'faith-nte/fenn-crm' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify pinned server and authenticate with a no-op command
+        shell: bash
+        env:
+          HOST: ${{ secrets.LIGHTSAIL_HOST || vars.LIGHTSAIL_HOST }}
+          PIN: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+          KEY: ${{ secrets.LIGHTSAIL_DEPLOY_KEY }}
+          LOGIN: ubuntu
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$LOGIN" == ubuntu ]] || fail "Invalid login choice."
+          [[ "$HOST" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "Set LIGHTSAIL_HOST to the public IPv4 address only."
+          [[ -n "$KEY" && -n "$PIN" ]] || fail "Missing private key or host pin."
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$d/key"
+          printf '%s\n' "$PIN" | tr -d '\r' > "$d/hosts"
+          unset KEY PIN
+          ssh-keygen -y -P '' -f "$d/key" >/dev/null 2>&1 || fail "Private key is invalid or passphrase protected."
+          ssh-keygen -F "$HOST" -f "$d/hosts" >/dev/null 2>&1 || fail "Known hosts has no entry for this IP."
+          ssh-keygen -lf "$d/hosts" >/dev/null 2>&1 || fail "Invalid host public key."
+          echo "Key and known_hosts formats checked."
+          if ! ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/hosts" -o GlobalKnownHostsFile=/dev/null \
+              -o ConnectTimeout=12 -o ConnectionAttempts=1 -i "$d/key" "$LOGIN@$HOST" true >/dev/null 2>"$d/error"; then
+            if grep -qi 'permission denied' "$d/error"; then fail "Server verified but SSH key or login rejected."; fi
+            if grep -Eqi 'host key|identification has changed' "$d/error"; then fail "Host identity check failed. Verify the server pin."; fi
+            fail "SSH connection failed. Check IPv4, routing and port 22."
+          fi
+          echo "SSH authentication and host verification passed. No app or service changes."
