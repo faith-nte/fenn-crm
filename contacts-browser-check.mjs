@@ -22,7 +22,7 @@ await once(probe,'listening');
 const port=probe.address().port;
 await new Promise(r=>probe.close(r));
 const origin='http://127.0.0.1:'+port;
-const child=spawn(process.execPath,['server.mjs'],{env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_URL:origin,CRM_ADMIN_PASSWORD:'fixture-only'},stdio:'inherit'});
+const child=spawn(process.execPath,['server.mjs'],{env:{PATH:process.env.PATH,HOME:directory,CRM_DEMO:'1',CRM_DATA_DIR:directory,CRM_PORT:String(port),CRM_URL:origin,CRM_LANDING_PAGES_URL:'https://landing.example.invalid/',CRM_ADMIN_PASSWORD:'fixture-only'},stdio:'inherit'});
 let browser;
 try{
   for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)break}catch{}await delay(100)}
@@ -31,6 +31,13 @@ try{
   const Authorization='Basic '+Buffer.from('admin:fixture-only').toString('base64');
   for(const headers of [{Authorization},{Authorization,Origin:'https://elsewhere.invalid'}])
     assert.equal((await fetch(url,{method:'POST',headers})).status,403);
+  const landing=origin+'/admin/landing-pages';
+  assert.equal((await fetch(landing,{redirect:'manual'})).status,401);
+  const redirect=await fetch(landing,{redirect:'manual',headers:{Authorization}});
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get('location'),'https://landing.example.invalid/');
+  for(const path of ['/book/freedom-15-website','/widget/bookings/freedom-15-website'])
+    assert.equal((await fetch(origin+path)).status,200);
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
@@ -79,7 +86,7 @@ try{
     await click('Smart Lists');
     await click('+ Create Smart List');
     await fill('List name','Group '+width);
-    await form.getByRole('combobox',{name:'Tag',exact:true}).selectOption({label:'Tag '+width+' (2)'});
+    await form.locator('select').filter({has:page.locator('option[value=tag]')}).selectOption('tag');await fill('Value','Tag '+width);
     await click('Save Smart List');
     await page.getByText('1–2 of 2',{exact:true}).waitFor();
     await click('Existing');
@@ -93,6 +100,21 @@ try{
     await link.click();
     await page.getByText('Synthetic body').waitFor();
     await page.waitForFunction(()=>document.querySelector('.thread-summary')?.textContent==='Synthetic subject');
+    await page.goto(origin+'/book');
+    await page.locator('#slots button').first().click();
+    await page.getByLabel('Full name').fill('Test booking');
+    await page.getByLabel('Email address').fill('booking@example.invalid');
+    await page.getByText('Confirm appointment',{exact:true}).click();
+    const manage=await page.getByText('Change or cancel this appointment').getAttribute('href');
+    assert.ok(manage.includes('#manage='));
+    await page.getByText('Change or cancel this appointment').click();
+    await page.getByText('Choose a new time to reschedule').waitFor();
+    await page.locator('#slots button').first().click();
+    await page.getByText('Appointment moved',{exact:true}).waitFor();
+    await page.reload();
+    await page.getByRole('button',{name:'Cancel appointment'}).click();
+    await page.getByText('Appointment cancelled',{exact:true}).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('Contacts browser checks passed at',width);

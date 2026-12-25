@@ -16,16 +16,16 @@ export function googleCalendar(db, credentials, secret) {
   });
   const unavailable = () => new BookingError(503, 'Calendar availability could not be verified. Please try again shortly.');
 
-  async function request(path, { method = 'GET', body, allow = [] } = {}) {
+  async function request(path, { method = 'GET', body, allow = [], etag } = {}) {
     const run = (access) => fetch(calendarApi + path, {
-      method, headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
+      method, headers: { ...(etag ? {'If-Match':etag} : {}), Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(12_000),
     }).catch(() => { throw unavailable(); });
     let response = await run(await accessToken());
     if (response.status === 401) response = await run(await accessToken(true));
     if (allow.includes(response.status)) return { status: response.status, data: null };
     if (!response.ok) throw unavailable();
-    return { status: response.status, data: await response.json() };
+    return { status: response.status, data: response.status === 204 ? null : await response.json() };
   }
 
   async function list() {
@@ -65,7 +65,7 @@ export function googleCalendar(db, credentials, secret) {
     return data;
   }
   async function insertEvent(calendar, event) {
-    const response = await request(eventPath(calendar) + '?sendUpdates=all', { method: 'POST', body: event, allow:[409] });
+    const response = await request(eventPath(calendar) + '?sendUpdates=all' + (event.conferenceData ? '&conferenceDataVersion=1' : ''), { method: 'POST', body: event, allow:[409] });
     if (response.status !== 409) return response.data;
     const prior = await getEvent(calendar, event.id);
     if (prior?.extendedProperties?.private?.fennCrmBookingId !== event.extendedProperties.private.fennCrmBookingId || prior.status === 'cancelled') {
@@ -74,6 +74,15 @@ export function googleCalendar(db, credentials, secret) {
     return prior;
   }
 
-  return { configured, connected,
+  async function changeEvent(calendar, id, etag, times) {
+    if (!etag) throw unavailable();
+    const path = eventPath(calendar) + '/' + encodeURIComponent(id) + '?sendUpdates=all';
+    const response = await request(path + (times ? '&conferenceDataVersion=1' : ''), {
+      method: times ? 'PATCH' : 'DELETE', etag, body: times || undefined,
+    });
+    return response.data;
+  }
+
+  return { changeEvent, configured, connected,
     startAuthorization, finishAuthorization, list, busy, getEvent, insertEvent };
 }

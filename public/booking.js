@@ -10,6 +10,25 @@ const dateValue = (day) => new Date(day + 'T12:00:00Z');
 const timeLabel = (iso) => new Intl.DateTimeFormat('en-GB',{ timeZone:calendar.config.timeZone, hour:'2-digit', minute:'2-digit' }).format(new Date(iso));
 const selectionLabel = () => `${fullDate.format(dateValue(calendar.date))} · ${timeLabel(calendar.selection.start)} (${calendar.config.timeZone.replaceAll('_',' ')})`;
 
+const token = new URLSearchParams(location.hash.slice(1)).get('manage');
+let original;
+const manage = (action,start) => receive('/api/bookings/manage', {
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({token,action,start,original})
+});
+async function change(action,start) {
+  if (!original || !confirm(action === 'move' ? 'Move your appointment to ' + selectionLabel() + '?' : 'Cancel this appointment?')) return;
+  try {
+    const result = await manage(action,start);
+    el('picker').hidden = true;
+    el('confirmation').hidden = false;
+    el('confirmation-heading').textContent = action === 'move' ? 'Appointment moved' : 'Appointment cancelled';
+    el('confirmation-time').textContent = action === 'move' ? selectionLabel() : '';
+    el('confirmation-note').textContent = result.demo ? 'Local test only.' : 'Your calendar event has been updated.';
+    el('confirmation-heading').focus();
+  } catch (error) { el('picker-status').textContent = error.message; }
+}
+
 async function receive(url, settings) {
   const response = await fetch(url, settings);
   const data = await response.json();
@@ -46,6 +65,7 @@ async function pickDate(day) {
       button.textContent = timeLabel(time.start);
       button.onclick = () => {
         calendar.selection = time;
+        if (token) return change('move',time.start);
         el('selected').textContent = selectionLabel();
         el('picker').hidden = true;
         el('details').hidden = false;
@@ -91,6 +111,12 @@ form.addEventListener('submit', async (event) => {
     el('confirmation').hidden = false;
     el('confirmation-time').textContent = selectionLabel();
     el('confirmation-note').textContent = result.demo ? 'This was a local test appointment.' : 'Look out for the Google Calendar invitation in your email.';
+    if (result.manage) {
+      const link = document.createElement('a');
+      link.href = result.manage;
+      link.textContent = 'Change or cancel this appointment';
+      el('confirmation').append(link);
+    }
     el('confirmation-heading').focus();
   } catch (error) {
     if (error.status === 409) {
@@ -112,8 +138,33 @@ try {
   el('event-title').textContent = info.title;
   el('duration').textContent = info.duration + ' minutes';
   el('timezone').textContent = 'Times shown in ' + info.timeZone.replaceAll('_',' ');
+  if (token) {
+    const booking = await manage('view');
+    original = Date.parse(booking.start);
+    el('booking-heading').textContent = 'Current appointment · ' +
+      new Date(original).toLocaleString('en-GB',{timeZone:info.timeZone,dateStyle:'long',timeStyle:'short'});
+    const cancel = document.createElement('button');
+    cancel.className = 'outline';
+    cancel.textContent = 'Cancel appointment';
+    cancel.onclick = () => change('cancel');
+    if (booking.retry) {
+      const {action,start} = booking.retry;
+      if (start) {
+        calendar.selection = {start};
+        calendar.date = new Intl.DateTimeFormat('sv-SE',{timeZone:info.timeZone}).format(new Date(start));
+      }
+      cancel.textContent = start ? 'Retry move to ' + selectionLabel() : 'Retry cancellation';
+      cancel.onclick = () => change(action,start);
+      el('picker-status').textContent = 'Update pending. Retry or contact the organiser.';
+      info.ready = false;
+    }
+    el('controls').before(cancel);
+    const move = document.createElement('h3');
+    move.textContent = 'Choose a new time to reschedule';
+    el('controls').prepend(move);
+  }
   if (!info.ready) {
-    el('picker-status').textContent = 'Online booking is currently unavailable.';
+    if (!token) el('picker-status').textContent = 'Online booking is currently unavailable.';
   } else {
     el('controls').hidden = false;
     for (const day of info.days) {
