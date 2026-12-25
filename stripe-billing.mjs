@@ -82,12 +82,16 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
    const states=['draft','open','paid','void','uncollectible'];if(!states.includes(p.status))fail('Unknown Stripe invoice status');
    return patch(db,r.id,{status:p.status==='draft'?(r.item_id?'stripe_draft':'preparing_invoice'):p.status,hosted_url:safeLink(p.hosted_invoice_url,['invoice.stripe.com','pay.stripe.com']),invoice_pdf:safeLink(p.invoice_pdf,['invoice.stripe.com','pay.stripe.com'])});
   }
+  if(r.subscription_id&&r.provider_id===r.subscription_id){
+   const sub=await request('GET','/subscriptions/'+remoteId(r.subscription_id,'subscription'));
+   return patch(db,r.id,{status:text(sub.status,40)});
+  }
   const p=await request('GET','/checkout/sessions/'+remoteId(r.provider_id,'session'));
   const sub=typeof p.subscription==='string'?p.subscription:p.subscription?.id;
   if(sub){const subId=remoteId(sub,'subscription'),s=await request('GET','/subscriptions/'+subId);return patch(db,r.id,{subscription_id:subId,status:text(s.status,40),hosted_url:null})}
   return patch(db,r.id,{status:p.status==='expired'?'checkout_expired':'checkout_pending',hosted_url:safeLink(p.url,['checkout.stripe.com'])});
  }
- async function action(recordId,operation,confirmation){
+ async function action(recordId,operation,confirmation,schedule){
   if(!['prepare','finalize','refresh'].includes(operation))fail('Invalid action');
   if(operation!=='refresh'&&confirmation!==operation)fail('Explicit billing confirmation required');
   if(!config.configured)fail('Connect Stripe before performing this action');
@@ -96,6 +100,11 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
    let r=row(db,recordId);if(r.mode!==config.mode)fail('Record belongs to a different Stripe mode');
    const a=await account();if(r.account_id&&r.account_id!==a)fail('Record belongs to a different Stripe account');
    if(operation==='refresh')return sync(r);
+   if(schedule){
+    schedule.check();
+    if(a!==schedule.account||contact(db,r.contact_id).email.trim().toLowerCase()!==schedule.email)fail('Billing identity changed');
+   }else if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='billing_calendar'").get()&&
+     db.prepare("SELECT 1 FROM billing_calendar WHERE id=? AND state NOT IN ('started','finalised')").get(r.id))fail('This record is controlled by the billing calendar');
    if(operation==='prepare'){
     if(r.provider_id&&(r.kind==='subscription'||r.item_id))return r;
     if(r.first_attempt&&Date.now()-r.first_attempt>20*3600000)fail('Creation retry window expired; check Stripe manually before retrying');
@@ -132,5 +141,10 @@ export function billingService(db,{config=stripeConfig(),request=stripeTransport
   onStripeEvent(e,a);
   db.prepare('INSERT OR IGNORE INTO stripe_billing_events VALUES(?,?,?,?)').run(config.mode,a,e.id,Date.now());return {received:true,duplicate:false};
  }
- return {status:connected,list:()=>listBilling(db),draft:input=>draftBilling(db,input,config.mode),action,webhook};
+ async function runScheduledInvoice(id,account,email,check){
+  const schedule={account,email,check};
+  await action(id,'prepare','prepare',schedule);
+  return action(id,'finalize','finalize',schedule);
+ }
+ return {runScheduledInvoice,status:connected,list:()=>listBilling(db),draft:input=>draftBilling(db,input,config.mode),action,webhook};
 }
