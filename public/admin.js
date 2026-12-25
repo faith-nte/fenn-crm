@@ -600,7 +600,7 @@ try {
   else if (page === 'dashboard') await dashboardPage();
   else if(page==='pipeline'){await pipelinePage();await reportingTools();}
   else if(page==='marketing')await marketingPage();
-  else if(page==='automation'){await automationPage();await mountGraphWorkspace(el('graph-workspace'),api);}
+  else if(page==='automation'){await automationPage();mountWebcare();await mountGraphWorkspace(el('graph-workspace'),api);}
   else await contactsPage();
 } catch (error) {
   status({
@@ -1215,4 +1215,25 @@ async function developerPage(){
       run({action:'test',confirmation:'SEND TEST',requestId:crypto.randomUUID()});
   };
   render(await api(endpoint));
+}
+
+function mountWebcare(){
+  const panel=el('webcare-history');
+  const stamp=t=>t?new Date(t).toLocaleString('en-GB',{timeZone:'Europe/London'}):'—';
+  const row=(...values)=>{
+    const tr=document.createElement('tr');
+    tr.append(...values.map(cell));
+    return tr;
+  };
+  async function refreshCare(){
+    if(!panel.open)return;
+    try{
+      const {enabled,cycles,events}=await api('automation/webcare');
+      el('webcare-status').textContent=enabled?'Configured · individual delivery checks apply':'Paused';
+      el('webcare-cycles').replaceChildren(...cycles.map(c=>row(c.sub,stamp(c.last_success),stamp(c.due),c.state)));
+      el('webcare-events').replaceChildren(...events.map(e=>row(stamp(e.at),e.sub,stamp(e.due),e.result)));
+    }catch{el('webcare-status').textContent='Unable to refresh Webcare history.'}
+  }
+  panel.addEventListener('toggle',refreshCare);
+  el('webcare-refresh').addEventListener('click',refreshCare);
 }
