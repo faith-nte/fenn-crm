@@ -9,6 +9,34 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def check_contrast(page):
+    # Check the actual inherited text and nearest opaque background for the
+    # controls that once mixed light and dark themes in the workflow editor.
+    measurements = page.evaluate("""() => {
+        const selectors = ['#graph-workspace h2','.wf-tabs .wf-selected',
+             '.fs-heading', '.fs-studio fieldset label', '.fs-studio select',
+             '.fs-studio summary', '.fs-done', '.fs-node strong'];
+        const luminance = colour => {
+            const [r,g,b]=colour.match(/[0-9.]+/g).map(Number).slice(0,3).map(x=>{
+                const c=x/255;
+                return c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4;
+            });
+            return 0.2126*r+0.7152*g+0.0722*b;
+        };
+        return selectors.map(selector=>{
+            const el=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length);
+            if(!el)throw Error('Missing '+selector);
+            let surface=el;
+            while(surface && getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)')surface=surface.parentElement;
+            const a=luminance(getComputedStyle(el).color);
+            const b=luminance(getComputedStyle(surface).backgroundColor);
+            return [selector,(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)];
+        });
+    }""")
+    for name, ratio in measurements:
+        assert ratio >= 4.5, (name,ratio)
+
+
 def check(page):
     def card(i):
         return page.locator(f'.react-flow__node[data-id="{i}"]')
@@ -35,9 +63,51 @@ def check(page):
     def button(label):
         workspace.get_by_role("button", name=label, exact=True).click()
 
+    response=page.request.post(page.url.split("/admin/")[0]+"/admin/api/marketing/templates",
+       headers={"Origin":page.url.split("/admin/")[0]},
+       data={"name":"Welcome Email","kind":"transactional","subject":"Welcome, {{name}}","body":"Hello {{name}}, your appointment is booked."})
+    assert response.ok,response.text()
+    page.reload()
     workspace = page.locator("#graph-workspace")
     panel = workspace.locator(".fs-studio aside")
+    page.keyboard.press("Control+k")
+    search = page.locator("#quick-filter")
+    search.fill("calendar")
+    assert page.locator("#quick-nav-list a:visible").count() == 1
+    page.keyboard.press("Escape")
+    button("+ Create workflow")
+    card(-1).click()
+    check_contrast(page)
+    page.once("dialog",lambda d: d.accept())
+    button("Back to workflows")
+    page.locator("#theme-switch").click()
     workspace.locator("select").nth(2).select_option("scratch")
+    card(-1).click()
+    panel.locator("select").select_option("appointment.confirmed")
+    check_contrast(page)
+    done()
+    button("Test workflow")
+    dialog=page.locator("dialog.wf-test")
+    dialog.get_by_text("Add an action",exact=False).wait_for()
+    page.keyboard.press("Escape")
+    add("Wait")
+    panel.locator('input[type="number"]').fill("30")
+    done()
+    add("Send email")
+    panel.locator("select").last.select_option(label="Welcome Email")
+    done()
+    for width in (1400,390):
+        page.set_viewport_size({"width":width,"height":830})
+        button("Test workflow")
+        dialog.get_by_text("Subject: Welcome, Alex").wait_for()
+        assert "Hello Alex, your appointment is booked." in dialog.inner_text()
+        assert "After 30 min" in dialog.inner_text()
+        assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        dialog.get_by_role("button",name="Close").click()
+    page.set_viewport_size({"width":1400,"height":880})
+    page.once("dialog",lambda d:d.accept())
+    button("Back to workflows")
+    button("+ Create workflow")
     card(-1).click()
     panel.locator("select").select_option("appointment.confirmed")
     done()

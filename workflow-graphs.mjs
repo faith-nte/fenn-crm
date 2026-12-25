@@ -106,10 +106,15 @@ export function graphOperation(db,input,at=Date.now()){
  return saveGraph(db,{name:(w.name+' (copy)').slice(0,120),description:w.description,definition:{trigger,stage:w.crm_stage,actions}},at);
  }
  if(input.operation==='test'){
- const w=checked(db,input),d=validate(db,JSON.parse(w.draft)),tags=new Set(),steps=[];let name=sampleContext.name,delay=0;
+ const saved=input.id || input.definition===undefined ? checked(db,input) : null;
+ const d=validate(db,input.definition===undefined?JSON.parse(saved.draft):input.definition);
+ const tags=[],steps=[];let name=sampleContext.name,delay=0;
  for(let i=0;i<d.actions.length;){const a=d.actions[i],result={type:a.type,step:i+1};steps.push(result);i++;
- if(a.type==='add_tag')tags.add(a.value);else if(a.type==='remove_tag')tags.delete(a.value);else if(a.type==='update_contact')name=a.value;
- else if(a.type==='condition'){result.matched=tags.has(a.value);if(!result.matched)i=a.ifFalse}
+ const tagIndex=()=>tags.findIndex(t=>tagsEqual(db,t,a.value));
+ if(a.type==='add_tag'){if(tagIndex()<0)tags.push(canonicalTag(db,a.value))}
+ else if(a.type==='remove_tag'){const index=tagIndex();if(index>=0)tags.splice(index,1)}
+ else if(a.type==='update_contact')name=a.value;
+ else if(a.type==='condition'){result.matched=tagIndex()>=0;if(!result.matched)i=a.ifFalse}
  else if(a.type==='wait'){delay+=a.minutes;result.elapsedMinutes=delay}
  else if(a.type==='send_email')result.preview=renderTemplate(templateVersion(db,a.templateId,a.templateVersion),{...sampleContext,name});
  else if(a.type==='remove_from_workflow')break;

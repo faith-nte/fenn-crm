@@ -509,7 +509,20 @@ function workspaceUI() {
  collapse.addEventListener('click',()=>setCollapsed(!body.classList.contains('ws-collapsed')));
  theme.addEventListener('click',()=>setTheme(!body.classList.contains('ws-dark')));
  el('workspace-page').textContent=({developer:'Developer Settings',dashboard:'Dashboard',contacts:'Contacts',conversations:'Conversations',calendar:'Calendar',payments:'Payments',pipeline:'Pipeline',marketing:'Marketing',automation:'Automation'})[page]||'CRM';
- const open=()=>{if(!dialog.open)dialog.showModal()}; el('quick-nav-open').addEventListener('click',open);
+ const filter=el('quick-filter'), links=[...el('quick-nav-list').querySelectorAll('a')];
+ const match=()=>{
+   for(const a of links)a.hidden=!a.textContent.toLowerCase().includes(filter.value.trim().toLowerCase());
+   el('quick-empty').hidden=links.some(a=>!a.hidden);
+ };
+ filter.addEventListener('input',match);
+ filter.addEventListener('keydown',e=>{
+   if(e.key==='Escape'){e.preventDefault();dialog.close();return}
+   const first=links.find(a=>!a.hidden);
+   if(!first||e.isComposing)return;
+   if(e.key==='Enter'){e.preventDefault();first.click()}
+   if(e.key==='ArrowDown'){e.preventDefault();first.focus()}
+ });
+ const open=()=>{if(!dialog.open){filter.value='';match();dialog.showModal();filter.focus()}}; el('quick-nav-open').addEventListener('click',open);
  document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}});
 }
 async function integrationHealth() {
