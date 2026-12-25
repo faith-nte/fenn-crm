@@ -182,3 +182,20 @@ test('approved campaign waits for SMTP and records only authenticated delivery e
   assert.equal(metrics().delivered,1);
   assert.equal(metrics().opened,null);
 });
+
+test('Grouped lists block scheduled edits, withdrawal and exclusion changes before send',async t=>{
+ const {db,post,draft,start,tick,jobs,approve,deliver,sent,contact}=fixture(t);
+ const {migrateContacts}=await import('./contact-management.mjs');
+ migrateContacts(db);contact('Jane');
+ const tree={join:'any',rules:[{field:'tag',op:'is',value:'customer'}]};
+ const list=post({action:'listSave',name:'Active clients',tree});
+ const id=draft({contactIds:[],listIds:[list.id]});
+ start(id);
+ assert.throws(()=>post({action:'listSave',...list,name:'Changed',tree}),/campaign/);
+ assert.throws(()=>post({action:'listDelete',...list}),/campaign/);
+ tick(11);assert.equal(jobs().length,2);jobs().forEach(approve);
+ recordMarketingPermission(db,'Alex',false,'Withdrawn');
+ db.exec("UPDATE contacts SET tags='[]' WHERE id='Jane'");
+ await deliver();assert.equal(sent.length,0);
+ assert.deepEqual(jobs().map(j=>j.state),['cancelled','cancelled']);
+});

@@ -502,3 +502,11 @@ button.billing-notice-template{display:flex;flex-direction:column;text-align:lef
 #smtp-form[hidden],#smtp-actions[hidden],#smtp-credentials[hidden] {display:none}
 #email-dialog {max-height:94dvh;overflow:auto}
 #email-dialog select {min-width:0;width:100%}
+.smart-editor fieldset{min-width:0;margin:.6rem 0;padding:.8rem;border:1px solid #b7c8d6;border-radius:.65rem}
+.smart-line{display:flex;align-items:end;flex-wrap:wrap;gap:.55rem;margin:.85rem 0}
+.smart-line>.contact-field{flex:1 1 135px}
+.smart-line>fieldset{flex:1 1 100%}
+.smart-editor :is(input,select){max-width:100%;width:100%;min-width:0;box-sizing:border-box}
+.smart-editor button{margin:.2rem .35rem .2rem 0}
+.smart-editor [role=status]{font-weight:600}
+@media(max-width:540px){.smart-editor fieldset{padding:.35rem;margin-inline:0}.smart-line>.contact-field{flex-basis:100%}}
