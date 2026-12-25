@@ -2,7 +2,8 @@
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: white;
+  background: var(--surface);
+  color: var(--ink);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -23,8 +24,8 @@ body:has(.fs-panel) {
   transform: translateX(-50%);
   z-index: 5;
   pointer-events: none;
-  background: #40262d;
-  color: white;
+  background: #1c2944;
+  color: #fff;
   border-radius: 8px;
   padding: 10px 18px;
   font-size: 14px;
@@ -60,7 +61,7 @@ body:has(.fs-panel) {
   border-radius: 0;
 }
 #graph-workspace:has(.fs-panel) > .wf-tabs button.wf-selected {
-  box-shadow: inset 0 -3px #814656;
+  box-shadow: inset 0 -3px var(--accent);
 }
 #graph-workspace:has(.fs-panel) .wf-controls {
   margin: 0 0 0 auto;
@@ -85,7 +86,7 @@ body:has(.fs-panel) {
 .fs-studio {
   display: flex;
   width: 100%;
-  color: #332631;
+  color: var(--ink);
   min-width: 0;
   font-size: 14px;
   line-height: 1.4;
@@ -94,7 +95,7 @@ body:has(.fs-panel) {
   position: relative;
   flex: 1;
   min-width: 0;
-  background: #f8f7f6;
+  background: var(--background);
 }
 .fs-studio button {
   display: inline-flex;
@@ -104,13 +105,13 @@ body:has(.fs-panel) {
   color: inherit;
   font: inherit;
   padding: 5px;
-  background: white;
-  border: 1px solid #e5e1e1;
+  background: var(--surface);
+  border: 1px solid var(--line);
   gap: 6px;
 }
 .fs-studio button:hover:not(:disabled) {
-  background: #f6f0ef;
-  border-color: #bc9da4;
+  background: var(--soft);
+  border-color: var(--control);
 }
 .fs-studio button svg {
   pointer-events: none;
@@ -132,9 +133,9 @@ body:has(.fs-panel) {
 .fs-node {
   width: 264px;
   height: 86px;
-  border: 1px solid #d9d3d4;
+  border: 1px solid var(--control);
   border-radius: 14px;
-  background: white;
+  background: var(--surface);
   box-shadow:
     0 3px 7px #34202c09,
     0 1px 2px #34202c0b;
@@ -147,15 +148,15 @@ body:has(.fs-panel) {
 }
 .fs-node:hover,
 .fs-node.active {
-  border-color: #865263;
-  box-shadow: 0 0 0 3px #87526320;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .fs-node.finish {
   width: 156px;
   justify-content: center;
   height: 40px;
   border-radius: 22px;
-  color: #675f67;
+  color: var(--muted);
   font-size: 13px;
   font-weight: 600;
 }
@@ -173,7 +174,7 @@ body:has(.fs-panel) {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.1em;
-  color: #796871;
+  color: var(--muted);
 }
 .fs-copy strong {
   font-size: 14px;
@@ -183,11 +184,11 @@ body:has(.fs-panel) {
 .fs-studio aside p,
 .fs-studio details {
   font-size: 12px;
-  color: #716871;
+  color: var(--muted);
 }
 .fs-grip,
 .fs-list button > svg {
-  color: #aaa1a5;
+  color: var(--route);
 }
 .fs-icon {
   width: 38px;
@@ -202,8 +203,8 @@ body:has(.fs-panel) {
   color: #3266b6;
 }
 .fs-icon.plum {
-  background: #f4e8eb;
-  color: #884661;
+  background: #ecebff;
+  color: #4a3cc5;
 }
 .fs-icon.green {
   background: #e2f5ef;
@@ -226,8 +227,8 @@ body:has(.fs-panel) {
   height: 9px;
   min-width: 0;
   min-height: 0;
-  background: #a4989d;
-  border: 1.5px solid white;
+  background: var(--route);
+  border: 1.5px solid var(--surface);
 }
 .fs-node .react-flow__handle-right.target:not(.connectable) {
   opacity: 0;
@@ -236,12 +237,12 @@ body:has(.fs-panel) {
 .fs-node .react-flow__handle-right.connectable {
   width: 15px;
   height: 15px;
-  background: #ae644b;
+  background: var(--branch);
   z-index: 3;
   cursor: crosshair;
 }
 .fs-node .react-flow__handle-right.target.connectable {
-  background: #137660;
+  background: var(--success);
   box-shadow: 0 0 0 6px #13766022;
   top: 26%;
 }
@@ -259,12 +260,12 @@ body:has(.fs-panel) {
   position: absolute;
   font-size: 11px;
   font-weight: 700;
-  background: #f8f7f6;
+  background: var(--background);
 }
 .fs-node .fs-no {
   right: -37px;
   top: calc(61% - 21px);
-  color: #9d5136;
+  color: var(--branch);
 }
 .fs-insert {
   position: absolute;
@@ -274,7 +275,7 @@ body:has(.fs-panel) {
 }
 .fs-insert span {
   right: 35px;
-  color: #14705c;
+  color: var(--success);
 }
 .fs-insert button {
   min-height: 26px;
@@ -283,12 +284,12 @@ body:has(.fs-panel) {
   border-radius: 50%;
   padding: 0;
   box-shadow: 0 1px 3px #40262d0d;
-  border-color: #cfc5ca;
-  color: #704256;
+  border-color: var(--control);
+  color: var(--blue);
 }
 .fs-studio .over,
 .fs-insert button:hover {
-  outline: 3px solid #85536c55;
+  outline: 3px solid var(--focus);
 }
 .fs-history,
 .fs-count {
@@ -304,20 +305,20 @@ body:has(.fs-panel) {
 .fs-count {
   right: 16px;
   font-size: 12px;
-  color: #6d6268;
-  background: white;
-  border: 1px solid #e8e3e4;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
   padding: 6px 10px;
   border-radius: 20px;
 }
 .fs-studio aside {
   width: 304px;
-  border-left: 1px solid #e7e1e2;
+  border-left: 1px solid var(--line);
   padding: 21px;
   display: flex;
   flex-direction: column;
   gap: 15px;
-  background: white;
+  background: var(--surface);
   overflow: auto;
   align-items: stretch;
 }
@@ -341,7 +342,7 @@ body:has(.fs-panel) {
   position: absolute;
   left: 12px;
   top: 12px;
-  color: #806e78;
+  color: var(--muted);
 }
 .fs-studio .fs-search input {
   padding-left: 36px;
@@ -398,12 +399,12 @@ body:has(.fs-panel) {
   padding: 6px 10px;
 }
 .fs-studio button.fs-done {
-  background: #603943;
-  color: white;
+  background: var(--accent);
+  color: #fff;
   min-height: 38px;
 }
 .fs-studio button.fs-done:hover:not(:disabled) {
-  background: #40262d;
+  background: var(--accent-hover);
 }
 .fs-studio [role="alert"] {
   font-size: 13px;
@@ -421,7 +422,7 @@ body:has(.fs-panel) {
   }
   .fs-studio aside {
     width: 100%;
-    border-top: 1px solid #e7e1e2;
+    border-top: 1px solid var(--line);
     padding: 12px;
     max-height: 36vh;
     gap: 9px;
@@ -485,11 +486,11 @@ body:has(.fs-panel) {
   z-index: 15;
   pointer-events: none;
   transform: translate(-50%, -50%) rotate(-3deg);
-  background: white;
+  background: var(--surface);
   box-shadow: 0 8px 28px #42273d33;
   border-radius: 12px;
   padding: 8px 15px 8px 8px;
-  border: 1px solid #ba9da6;
+  border: 1px solid var(--control);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -509,5 +510,140 @@ body:has(.fs-panel) {
   }
   .fs-list {
     grid-template-columns: 1fr;
+  }
+}
+#graph-workspace:has(.fs-panel) > .wf-tabs button {
+  color: var(--muted);
+  font-size: 14px;
+}
+#graph-workspace:has(.fs-panel) > .wf-tabs button.wf-selected {
+  color: var(--blue);
+  box-shadow: inset 0 -3px var(--accent);
+}
+#graph-workspace:has(.fs-panel) > .section-heading:not(:first-child) {
+  padding-block: 15px;
+}
+#graph-workspace:has(.fs-panel) h2 {
+  color: var(--ink);
+  font-size: 19px;
+}
+#graph-workspace:has(.fs-panel) .automation-draft {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  text-transform: capitalize;
+}
+#graph-workspace:has(.fs-panel) .automation-active {
+  background: #e2f5ef;
+  color: #166e50;
+}
+.fs-studio .react-flow {
+  --xy-background-color: var(--background);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-background-color-hover: var(--wash);
+  --xy-attribution-background-color: var(--soft);
+}
+.fs-studio .react-flow__attribution a {
+  color: var(--muted);
+}
+.fs-studio .fs-board {
+  background: var(--background);
+}
+.fs-studio .fs-node {
+  border-color: var(--control);
+  box-shadow: 0 3px 9px #0915310d;
+}
+.fs-studio .fs-node:is(.active, :hover) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.fs-studio .fs-copy span {
+  font-size: 13px;
+}
+.fs-studio .fs-copy strong {
+  font-size: 15px;
+}
+.fs-studio .fs-icon {
+  border-radius: 10px;
+}
+.fs-studio .fs-heading {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.fs-studio aside {
+  padding: 22px;
+  gap: 18px;
+  width: 330px;
+}
+.fs-studio aside p,
+.fs-studio details {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.fs-studio aside fieldset {
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  gap: 20px;
+}
+.fs-studio aside fieldset label {
+  color: var(--ink);
+  font-size: 14px;
+  gap: 9px;
+}
+.fs-studio aside select {
+  min-height: 44px;
+}
+.fs-studio .fs-search input {
+  padding-left: 36px;
+}
+.fs-studio aside summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.fs-studio .fs-list button {
+  font-size: 14px;
+  border-radius: 10px;
+  gap: 11px;
+}
+.fs-studio .fs-list button:hover:not(:disabled) {
+  background: var(--wash);
+  border-color: var(--focus);
+}
+.fs-studio .fs-tools .fs-danger {
+  color: var(--error);
+}
+.fs-studio button.fs-done {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 42px;
+}
+.fs-studio .fs-edit {
+  color: var(--ink);
+}
+.fs-studio .fs-history button,
+.fs-studio .react-flow__controls button {
+  color: var(--ink);
+  background: var(--surface);
+}
+@media (max-width: 760px) {
+  .fs-studio aside {
+    width: 100%;
+    padding: 14px;
+    gap: 10px;
+  }
+  #graph-workspace:has(.fs-panel) > .section-heading:not(:first-child) {
+    padding: 8px 10px;
+  }
+  #graph-workspace:has(.fs-panel) > .wf-tabs button {
+    font-size: 12px;
+  }
+  #graph-workspace:has(.fs-panel) > .wf-tabs:not(:nth-child(2)) {
+    gap: 12px;
   }
 }

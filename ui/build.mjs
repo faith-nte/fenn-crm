@@ -25,3 +25,4 @@ for (const dir of [...packages].sort()) {
   const notice = readFileSync(dir + "/" + file, "utf8").replaceAll("*/", "* /");
   appendFileSync(output, "\n/*! " + dir.slice(13) + "\n" + notice + "\n*/\n");
 }
+import "./shell.mjs";

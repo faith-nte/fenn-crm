@@ -191,7 +191,11 @@ function Connector(props) {
       <BaseEdge
         path={path}
         style={{
-          stroke: d.jump ? "#b87b64" : d.yes ? "#388975" : "#ada9b4",
+          stroke: d.jump
+            ? "var(--branch)"
+            : d.yes
+              ? "var(--success)"
+              : "var(--route)",
           strokeWidth: 1.7,
           strokeDasharray: d.jump ? "5 4" : undefined,
         }}
@@ -738,7 +742,7 @@ function Studio({ definition, data, templates, onChange, readOnly }) {
               });
           }}
         >
-          <Background gap={20} size={1.3} color="#d5d0cd" />
+          <Background gap={20} size={1.3} color="var(--dots)" />
           <Controls
             showInteractive={false}
             fitViewOptions={{ padding: 0.18 }}

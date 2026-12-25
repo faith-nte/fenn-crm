@@ -9,6 +9,34 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def check_contrast(page):
+    # Check the actual inherited text and nearest opaque background for the
+    # controls that once mixed light and dark themes in the workflow editor.
+    measurements = page.evaluate("""() => {
+        const selectors = ['#graph-workspace h2','.wf-tabs .wf-selected',
+             '.fs-heading', '.fs-studio fieldset label', '.fs-studio select',
+             '.fs-studio summary', '.fs-done', '.fs-node strong'];
+        const luminance = colour => {
+            const [r,g,b]=colour.match(/[0-9.]+/g).map(Number).slice(0,3).map(x=>{
+                const c=x/255;
+                return c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4;
+            });
+            return 0.2126*r+0.7152*g+0.0722*b;
+        };
+        return selectors.map(selector=>{
+            const el=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length);
+            if(!el)throw Error('Missing '+selector);
+            let surface=el;
+            while(surface && getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)')surface=surface.parentElement;
+            const a=luminance(getComputedStyle(el).color);
+            const b=luminance(getComputedStyle(surface).backgroundColor);
+            return [selector,(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)];
+        });
+    }""")
+    for name, ratio in measurements:
+        assert ratio >= 4.5, (name,ratio)
+
+
 def check(page):
     def card(i):
         return page.locator(f'.react-flow__node[data-id="{i}"]')
@@ -37,9 +65,21 @@ def check(page):
 
     workspace = page.locator("#graph-workspace")
     panel = workspace.locator(".fs-studio aside")
+    page.keyboard.press("Control+k")
+    search = page.locator("#quick-filter")
+    search.fill("calendar")
+    assert page.locator("#quick-nav-list a:visible").count() == 1
+    page.keyboard.press("Escape")
+    button("+ Create workflow")
+    card(-1).click()
+    check_contrast(page)
+    page.once("dialog",lambda d: d.accept())
+    button("Back to workflows")
+    page.locator("#theme-switch").click()
     workspace.locator("select").nth(2).select_option("scratch")
     card(-1).click()
     panel.locator("select").select_option("appointment.confirmed")
+    check_contrast(page)
     done()
     add("If / else")
     panel.get_by_label("Tag", exact=True).fill("example")
