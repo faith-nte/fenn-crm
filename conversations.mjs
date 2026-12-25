@@ -51,7 +51,7 @@ function textField(value) {
   return typeof value === 'string' ? value : '';
 }
 
-export function importConversations(db, rows) {
+export function importConversations(db, rows, { insertOnly = false } = {}) {
   if (!Array.isArray(rows)) throw new Error('Expected an array of HighLevel messages.');
   const messages = new Map();
   for (const row of rows) mergeMessage(messages, row);
@@ -77,6 +77,7 @@ export function importConversations(db, rows) {
     let unmatched = 0;
     let added = 0;
     let updated = 0;
+    let preserved = 0;
     for (const message of messages.values()) {
       const { id, contactId, conversationId, locationId } = message;
       if (location && locationId !== location) {
@@ -95,6 +96,15 @@ export function importConversations(db, rows) {
       const priorThread = messageThreads.get(id);
       if ((owner && owner !== contact) || (priorThread && priorThread !== conversationId)) {
         throw new Error('A conversation or message was assigned to a different contact or thread.');
+      }
+      if (insertOnly && priorThread) {
+        preserved++;
+        continue;
+      }
+      if (insertOnly && message.attachments != null &&
+          (!Array.isArray(message.attachments) || message.attachments.some(item =>
+            typeof item !== 'string' || !item.startsWith('https://') || !URL.canParse(item)))) {
+        throw Error('Review attachment metadata before importing this message.');
       }
       const sent = typeof message.dateAdded === 'number' ? message.dateAdded : Date.parse(message.dateAdded);
       if (!Number.isSafeInteger(sent) || Number.isNaN(new Date(sent).getTime())) {
@@ -117,7 +127,8 @@ export function importConversations(db, rows) {
       importedContacts.add(contact);
       importedThreads.add(conversationId);
     }
-    return { total: messages.size, added, updated, unmatched, contacts: importedContacts.size, conversations: importedThreads.size };
+    if (insertOnly && unmatched) throw Error('Resolve unmatched message contacts before import.');
+    return { ...(insertOnly ? {preserved} : {}), total: messages.size, added, updated, unmatched, contacts: importedContacts.size, conversations: importedThreads.size };
   });
 }
 
