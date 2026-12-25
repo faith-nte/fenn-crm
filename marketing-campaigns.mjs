@@ -1,4 +1,4 @@
-import {tagsEqual} from './contact-management.mjs';
+import {tagsEqual,validateRules,matchesRules} from './contact-management.mjs';
 import {communicationAllowed} from './communication-policy.mjs';
 // Campaigns select audiences and reserve ordered native actions. Only the
 // existing CRM automation processor can approve or deliver a reserved action.
@@ -21,6 +21,9 @@ export function migrateCampaigns(db){
     CREATE TABLE IF NOT EXISTS marketing_lists(
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
       tag TEXT NOT NULL, stage TEXT NOT NULL, search TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS marketing_list_rules(
+      list_id TEXT PRIMARY KEY REFERENCES marketing_lists(id) ON DELETE CASCADE,
+      definition TEXT NOT NULL, revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS marketing_campaigns(
       id TEXT PRIMARY KEY REFERENCES campaign_drafts(id),
       kind TEXT NOT NULL CHECK(kind IN ('email','sequence')), revision INTEGER NOT NULL,
@@ -47,7 +50,12 @@ function contacts(db){
     (SELECT group_concat(DISTINCT stage) FROM opportunities WHERE contact_id=c.id) AS stages
     FROM contacts c LEFT JOIN marketing_permissions p ON p.contact_id=c.id ORDER BY c.id`).all();
 }
+function readLists(db){
+  return db.prepare('SELECT l.*,r.definition,coalesce(r.revision,0) revision FROM marketing_lists l LEFT JOIN marketing_list_rules r ON r.list_id=l.id ORDER BY l.name COLLATE NOCASE').all()
+   .map(({definition,...l})=>definition?{...l,stage:'',tree:validateRules(JSON.parse(definition))}:l);
+}
 function matches(db,c,l){
+  if(l.tree)return matchesRules(db,c.id,l.tree);
   if(c.archivedAt)return false;
   if(l.stage && !String(c.stages??'').split(',').includes(l.stage))return false;
   if(l.search && ![c.name,c.email].some(s=>lower(s).includes(lower(l.search))))return false;
@@ -81,7 +89,7 @@ function decision(db,c,addressCount,excluded){
   return null;
 }
 function preview(db,a,rows=contacts(db)){
-  const lists=new Map(db.prepare('SELECT * FROM marketing_lists').all().map(l=>[l.id,l]));
+  const lists=new Map(readLists(db).map(l=>[l.id,l]));
   const included=new Set(a.contactIds),excluded=new Set(a.excludeIds),counts=new Map();
   const includeLists=a.listIds.map(id=>lists.get(id)),excludeLists=a.excludeListIds.map(id=>lists.get(id));
   if([...includeLists,...excludeLists].some(l=>!l))fail('Smart List unavailable');
@@ -134,7 +142,7 @@ function workflows(db){
   WHERE COALESCE(d.crm_action,d.action)='send_email' AND d.trigger NOT IN ('marketing.step','workflow.graph') GROUP BY d.id`).all();
 }
 export function smartLists(db,people=contacts(db)){
-  return db.prepare('SELECT * FROM marketing_lists ORDER BY name COLLATE NOCASE').all()
+  return readLists(db)
     .map(l=>({...l,count:people.filter(c=>matches(db,c,l)).length}));
 }
 export function campaigns(db){
@@ -224,6 +232,39 @@ function transition(db,c,input,at){
 
 export function campaignAction(db,input,at=Date.now()){
   return atomic(db,()=>{
+    if(input.action==='listPreview'){
+      const tree=validateRules(input.tree),rows=contacts(db),counts=new Map();
+      for(const c of rows)counts.set(lower(c.email),(counts.get(lower(c.email))||0)+1);
+      const members=rows.filter(c=>matches(db,c,{tree})).map(c=>({
+        id:c.id,name:c.name,reason:decision(db,c,counts.get(lower(c.email)),false)
+      }));
+      const offset=Number.isSafeInteger(input.offset)&&input.offset>=0?input.offset:0;
+      return {total:members.length,eligible:members.filter(c=>!c.reason).length,offset,rows:members.slice(offset,offset+20)};
+    }
+    if(['listSave','listDelete'].includes(input.action)){
+      const prior=input.id?readLists(db).find(l=>l.id===input.id):null;
+      if(input.id&&(!prior||input.revision!==prior.revision))fail('List changed. Reload before editing');
+      if(prior){
+        for(const c of db.prepare('SELECT audience,status FROM marketing_campaigns').all()){
+          const a=JSON.parse(c.audience);
+          if([...(a.listIds||[]),...(a.excludeListIds||[])].includes(prior.id)&&
+             (input.action==='listDelete'||['scheduled','running','paused'].includes(c.status)))
+             fail('List used by a campaign. Duplicate it or remove the reference first.');
+        }
+      }
+      if(input.action==='listDelete'){
+        if(!prior)fail('Select a saved list');
+        db.prepare('DELETE FROM marketing_list_rules WHERE list_id=?').run(prior.id);
+        db.prepare('DELETE FROM marketing_lists WHERE id=?').run(prior.id);
+        return {deleted:true};
+      }
+      const id=prior?.id||randomUUID(),name=text(input.name,100),tree=validateRules(input.tree);
+      if(db.prepare('SELECT 1 FROM marketing_lists WHERE name=? COLLATE NOCASE AND id<>?').get(name,id))fail('List name already in use');
+      // An invalid legacy stage prevents an older matcher from including everyone on rollback.
+      db.prepare("INSERT INTO marketing_lists VALUES(?,?,'','advanced','') ON CONFLICT(id) DO UPDATE SET name=excluded.name,tag='',stage='advanced',search=''").run(id,name);
+      db.prepare('INSERT INTO marketing_list_rules VALUES(?,?,1) ON CONFLICT(list_id) DO UPDATE SET definition=excluded.definition,revision=revision+1').run(id,JSON.stringify(tree));
+      return {id,revision:(prior?.revision||0)+1};
+    }
     if(input.action==='list'){
       const name=text(input.name,100),tag=optional(input.tag,100),stage=optional(input.stage,20),search=optional(input.search,100);
       if(stage&&!STAGES.includes(stage))fail('Invalid stage');
@@ -298,7 +339,7 @@ function eligible(db,c,x){
   if(!person||hash(person.email)!==x.recipient_hash)return null;
   const count=db.prepare('SELECT count(*) n FROM contacts WHERE lower(trim(email))=?').get(lower(person.email)).n;
   if(decision(db,person,count,c.excludeIds.includes(person.id)))return null;
-  const lists=new Map(db.prepare('SELECT * FROM marketing_lists').all().map(l=>[l.id,l]));
+  const lists=new Map(readLists(db).map(l=>[l.id,l]));
   if(c.excludeListIds.some(id=>!lists.has(id)||matches(db,person,lists.get(id))))return null;
   if(!c.contactIds.includes(person.id)&&!c.listIds.some(id=>lists.has(id)&&matches(db,person,lists.get(id))))return null;
   return person;

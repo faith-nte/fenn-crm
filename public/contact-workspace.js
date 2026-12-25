@@ -49,7 +49,13 @@ export async function mountContacts(root,api,compose){
   const state=select([['active','Active contacts'],['archived','Archived contacts']],archived?'archived':'active');state.onchange=()=>{archived=state.value==='archived';change()};
   top.append(field('Search',search),field('Tag',tags),field('Status',state));
   if(current==='Smart Lists'){
-   const saved=select([['','All contacts'],...lists.map(l=>[l.id,l.name+' ('+l.count+')'])],listId);saved.onchange=()=>{listId=saved.value;change()};top.append(field('Saved Smart List',saved),button('+ Create Smart List',createList));
+   const saved=select([['','All contacts'],...lists.map(l=>[l.id,l.name+' ('+l.count+')'])],listId);saved.onchange=()=>{listId=saved.value;change()};top.append(field('Saved Smart List',saved),button('+ Create Smart List',()=>createList()));
+   const active=lists.find(l=>l.id===listId);
+   if(active)top.append(button('Edit / rename',()=>createList(active)),button('Duplicate',()=>createList(active,true)),button('Delete list',async()=>{
+    if(!confirm('Delete “'+active.name+'”? Contacts will be kept.'))return;
+    try{await api('marketing/campaigns',{action:'listDelete',id:active.id,revision:active.revision});listId='';change()}
+    catch(e){notice(e.message,true)}
+   }));
   }
   panel.append(top);
   const bulk=el('div',undefined,'contact-bulk'),count=el('span','0 selected','muted');
@@ -90,25 +96,66 @@ export async function mountContacts(root,api,compose){
  function renderTags(){const row=el('div',undefined,'contact-controls'),name=input();name.placeholder='New reusable tag';row.append(field('Tag name',name),button('Create tag',()=>run(()=>api('contact-tags',{action:'create',name:name.value})),'primary'));panel.append(row);
   const table=el('table'),h=el('tr');h.append(...['Tag','Contacts',''].map(x=>el('th',x)));const head=el('thead');head.append(h);const body=el('tbody');table.append(head,body);
   for(const t of tagRows){const r=el('tr'),act=el('td');act.append(button('Rename',()=>{const n=prompt('Rename tag',t.name);if(n!==null)void run(()=>api('contact-tags',{action:'rename',id:t.id,name:n}))}));r.append(el('td',t.name),el('td',String(t.count)),act);body.append(r)}panel.append(table)}
- function createList(){
-  const form=el('form',undefined,'contact-editor');
-  const name=input(),search=input(q,'search'),tag=select([['','Any tag'],...tagOptions()],filterTag);
-  const stage=select([['','Any stage'],...['new','qualified','consultation','proposal','won','lost'].map(x=>[x,x])]);
-  name.required=true;name.maxLength=search.maxLength=100;
-  const save=el('button','Save Smart List','primary'),message=el('p');
-  message.setAttribute('role','alert');
-  form.append(field('List name',name),field('Tag',tag),field('Name or email contains',search),field('Opportunity stage',stage),
-   el('p','All selected rules must match. Saving a list sends no messages.','muted'),message,save,button('Cancel',()=>dialog.close()));
-  dialog.replaceChildren(el('h2','Create Smart List'),form);
-  dialog.showModal();
+ function createList(prior=null,copy=false){
+  const form=el('form',undefined,'smart-editor'),name=input((prior?.name||'')+(copy?' copy':''));
+  name.required=true;name.maxLength=100;
+  const panel=el('div'),summary=el('p'),preview=el('div'),error=el('p',undefined,'error');
+  summary.setAttribute('role','status');error.setAttribute('role','alert');
+  const fields=Object.entries({name:'Name',search:'Name or email',firstName:'First name',lastName:'Last name',email:'Email',phone:'Phone',company:'Company',custom:'Custom field',tag:'Tag',stage:'Opportunity stage',subscription:'Subscription status',product:'Subscription product',payment:'Invoice status',appointment:'Appointment status',appointmentDate:'Confirmed appointment date',channel:'Message channel',direction:'Message direction',messageDate:'Message date',created:'Created date',consent:'Marketing email permission'});
+  const empty=()=>({field:'name',op:'contains',value:''});
+  const initial=['tag','stage','search'].filter(k=>prior?.[k]).map(k=>({field:k,op:k==='search'?'contains':'is',value:prior[k]}));
+  const tree=structuredClone(prior?.tree||{join:'all',rules:initial.length?initial:[empty()]});
+  let timer,version=0;
+  const post=payload=>api('marketing/campaigns',payload);
+  function refresh(offset=0){
+   const token=++version;clearTimeout(timer);summary.textContent='Checking matches…';preview.replaceChildren();
+   timer=setTimeout(async()=>{
+    try{
+     const data=await post({action:'listPreview',tree,offset});
+     if(token!==version||!dialog.open)return;
+     summary.textContent=data.total+' matching contacts · '+data.eligible+' eligible for marketing email';
+     for(const c of data.rows)preview.append(el('div',c.name+' · '+(c.reason||'Eligible')));
+     if(offset)preview.append(button('Previous',()=>refresh(offset-20)));
+     if(offset+20<data.total)preview.append(button('Next',()=>refresh(offset+20)));
+    }catch(e){if(token===version)summary.textContent=e.message}
+   },300);
+  }
+  function group(g,depth=0){
+   const box=el('fieldset'),join=select([['all','All rules (AND)'],['any','Any rule (OR)']],g.join);
+   join.onchange=()=>{g.join=join.value;refresh()};box.append(field('Match',join));
+   g.rules.forEach((r,index)=>{
+    const line=el('div',undefined,'smart-line');
+    if(r.rules)line.append(group(r,depth+1));
+    else{
+     const k=select(fields,r.field),isDate=['created','messageDate','appointmentDate'].includes(r.field);
+     k.onchange=()=>{Object.assign(r,{field:k.value,op:['created','messageDate','appointmentDate'].includes(k.value)?'on':'is',value:'',key:''});draw()};
+     line.append(field('Field',k));
+     if(r.field==='custom'){const key=input(r.key);key.required=true;key.oninput=()=>{r.key=key.value;refresh()};line.append(field('Field name',key))}
+     const op=select((isDate?['on','before','after']:['is','contains','is not']).map(x=>[x,x]),r.op);
+     op.onchange=()=>{r.op=op.value;refresh()};
+     const choices={consent:['allowed','blocked'],stage:['new','qualified','consultation','proposal','won','lost'],appointment:['pending','confirmed','released'],direction:['inbound','outbound']}[r.field];
+     const v=choices?select([['','Choose…'],...choices.map(x=>[x,x])],r.value):input(r.value,isDate?'date':'text');
+     v.required=true;v.oninput=()=>{r.value=v.value;refresh()};
+     line.append(field('Operator',op),field(isDate?'Date (UTC)':'Value',v));
+    }
+    line.append(button('Remove',()=>{g.rules.splice(index,1);draw()}));box.append(line);
+   });
+   box.append(button('+ Rule',()=>{g.rules.push(empty());draw()}));
+   if(depth<3)box.append(button('+ Group',()=>{g.rules.push({join:'any',rules:[empty()]});draw()}));
+   return box;
+  }
+  function draw(){panel.replaceChildren(group(tree));refresh()}
+  const save=el('button','Save Smart List','primary');save.type='submit';
+  form.append(field('List name',name),panel,el('p','Preview uses current CRM records. Saving sends no messages.','muted'),summary,preview,error,save,button('Cancel',()=>dialog.close()));
+  dialog.replaceChildren(el('h2',copy?'Duplicate Smart List':prior?'Edit Smart List':'Create Smart List'),form);
+  dialog.showModal();draw();
   form.onsubmit=async e=>{
    e.preventDefault();save.disabled=true;
    try{
-    const l=await api('marketing/campaigns',{action:'list',name:name.value,tag:tagRows.find(t=>t.id===tag.value)?.name||'',search:search.value,stage:stage.value});
-    dialog.close();
-    listId=l.id;offset=0;filterTag='';q='';archived=false;picked.clear();
+    const saved=await post({action:'listSave',name:name.value,tree,...(prior&&!copy?{id:prior.id,revision:prior.revision}:{})});
+    dialog.close();listId=saved.id;offset=0;filterTag='';q='';archived=false;picked.clear();
     await render();notice('Smart List saved for Marketing campaigns.');
-   }catch(e){message.textContent=e.message}finally{save.disabled=false}
+   }catch(e){error.textContent=e.message}finally{save.disabled=false}
   };
  }
  async function profile(row){const token=++openToken;dialog.replaceChildren();if(!dialog.open)dialog.showModal();dialog.append(el('p','Loading contact…'));let d;
