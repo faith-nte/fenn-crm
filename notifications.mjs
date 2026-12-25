@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export function initNotifications(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS booking_changes (
+    booking_id TEXT PRIMARY KEY REFERENCES bookings(id), original INTEGER NOT NULL,
+    starts INTEGER, ends INTEGER, hold_from INTEGER, hold_until INTEGER)`);
   db.exec([
     "CREATE TABLE IF NOT EXISTS booking_notification_preferences (booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE, phone TEXT NOT NULL, sms_opt_in INTEGER NOT NULL CHECK(sms_opt_in IN (0,1)))",
     "CREATE TABLE IF NOT EXISTS activity_events (event_key TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE, kind TEXT NOT NULL, created_at INTEGER NOT NULL)",
@@ -50,7 +53,7 @@ export async function runNotifications(db,{email,sms,verifyBooking,clock=Date.no
   const jobs=db.prepare("SELECT * FROM notification_jobs WHERE state='pending' AND next_at<=? AND channel IN ("+channels.map(()=>'?').join(',')+") ORDER BY next_at,id LIMIT ?").all(now,...channels,limit);
   for (const j of jobs) {
     now=clock();
-    const claim=db.prepare("UPDATE notification_jobs SET state='sending',attempts=attempts+1,lease_until=? WHERE id=? AND state='pending' AND starts>? AND due_at>=?").run(now+180000,j.id,now,now-900000);
+    const claim=db.prepare("UPDATE notification_jobs SET state='sending',attempts=attempts+1,lease_until=? WHERE id=? AND state='pending' AND starts>? AND due_at>=? AND NOT EXISTS (SELECT 1 FROM booking_changes WHERE booking_id=notification_jobs.booking_id)").run(now+180000,j.id,now,now-900000);
     if (!claim.changes) continue;
     const b=db.prepare('SELECT b.*,c.email AS contact_email,p.phone AS sms_phone,p.sms_opt_in FROM bookings b LEFT JOIN contacts c ON c.id=b.contact_id LEFT JOIN booking_notification_preferences p ON p.booking_id=b.id WHERE b.id=?').get(j.booking_id);
     const finish=(state,code=null,provider=null,next=now)=>db.prepare("UPDATE notification_jobs SET state=?,error_code=?,provider_id=?,next_at=?,lease_until=0 WHERE id=? AND state='sending'").run(state,code,provider,next,j.id);

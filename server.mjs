@@ -94,6 +94,7 @@ const noticeLiveConfig=billingNoticeConfig();
 const billingNotices=billingNotificationService(db,{config:billingConfig,live:noticeLiveConfig,mail:smtp});
 if(!demo)setInterval(()=>billingNotices.tick().catch(()=>console.warn('Billing notification worker failed; will retry')),30000).unref();
 async function verifyNotificationBooking(b) {
+  if (db.prepare("SELECT 1 FROM booking_changes WHERE booking_id=?").get(b.id)) throw new Error("Booking change pending");
   const id=createHash('sha256').update('fenn-booking:'+b.id).digest('hex');
   const event=await google.getEvent(b.calendar,id);
   return Boolean(event && event.status!=='cancelled' && event.extendedProperties?.private?.fennCrmBookingId===b.id && Date.parse(event.start?.dateTime)===b.starts && Date.parse(event.end?.dateTime)===b.ends && event.attendees?.some(a=>a.email?.toLowerCase()===b.email.toLowerCase() && a.responseStatus!=='declined'));
@@ -112,7 +113,9 @@ let crmAutomationRunning=false;
 async function crmAutomationTick(){if(crmAutomationRunning)return;crmAutomationRunning=true;try{try{runCampaigns(db)}catch{console.warn('Campaign scheduling unavailable')}await runCrmAutomation(db,crmAutomationOptions)}catch{console.warn('CRM automation worker failed; will retry')}finally{crmAutomationRunning=false}}
 setInterval(crmAutomationTick,demo?2000:30000).unref();
 
-const bookings = bookingService(db, google, { demo });
+const bookingManagement = demo || process.env.CRM_BOOKING_MANAGEMENT === '1';
+const bookings = bookingService(db, google, { demo, origin,
+  managementKey: bookingManagement ? localSecret('booking-management-key') : null });
 const getSchedule = () => setting(db, 'schedule', { ...defaultSchedule, enabled: demo });
 const getConnection = () => setting(db, 'googleCalendars');
 const attempts = new Map();
@@ -501,6 +504,11 @@ const server = createServer(async (request, response) => {
         await google.busy(connection, Date.now(), Date.now() + 60_000);
         saveSetting(db, 'googleCalendars', connection);
         return json(response, connection);
+      }
+      if (path === '/api/bookings/manage' && bookingManagement) {
+        maxAttempts(request);
+        if (request.headers.origin !== origin) throw new BookingError(403,'Use the booking page.');
+        return json(response, await bookings.manage(await input(request),getSchedule(),getConnection()));
       }
       if (path === '/api/bookings') {
         maxAttempts(request);

@@ -81,7 +81,7 @@ try{
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tab+' overflow');
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Marketing page overflow');
-  await page.goto(origin+'/admin/automation');await page.locator('#automation').waitFor({state:'visible'});await page.locator('.automation-row-name').first().waitFor();await page.screenshot({path:join(screenshots,label+'-automation.png')});
+  await page.goto(origin+'/admin/automation');await page.locator('#automation').waitFor({state:'visible'});await page.locator('#graph-workspace select').filter({has:page.locator('option[value=scratch]')}).selectOption('scratch');await page.getByRole('button',{name:'Save draft',exact:true}).waitFor();await page.screenshot({path:join(screenshots,label+'-automation.png')});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Automation page overflow');
   assert.deepEqual(errors,[]);await context.close();console.log(label,'PASS: reporting counts, dates, CSV download, keyboard disclosure, auth, and Marketing/Automation smoke');
  }
