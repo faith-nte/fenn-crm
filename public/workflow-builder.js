@@ -50,6 +50,50 @@ export async function mountGraphWorkspace(root,api){
    content.replaceChildren(blank);return
   }const pager=node('div',undefined,'actions');const prev=btn('Previous',()=>{page--;list()}),next=btn('Next',()=>{page++;list()});prev.disabled=page===0;next.disabled=page>=max;pager.append(prev,node('span',`${rows.length} workflows · Page ${page+1} of ${max+1}`,'muted'),next);content.append(pager)}list();
  }
+ async function testWorkflow(){
+  const dialog=node('dialog',undefined,'wf-test');
+  dialog.setAttribute('aria-labelledby','wf-test-title');
+  const title=node('h2','Workflow test'),results=node('div','Simulating steps…');
+  title.id='wf-test-title';
+  results.setAttribute('aria-live','polite');
+  const header=node('header');
+  header.append(title,btn('Close',()=>dialog.close()));
+  dialog.append(header,node('p','Sample contact Alex starts with no tags. No messages sent or records changed.','muted'),results);
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  const definition=def.definition;
+  try{
+   if(!definition.actions.length)throw Error('Add an action before testing this workflow.');
+   const missing=definition.actions.findIndex(a=>a.type==='send_email'&&!a.templateId);
+   if(missing>=0)throw Error('Choose a template for the email in step '+(missing+1)+'.');
+   const r=await op('test',{...(editing.id?idPayload():{}),definition});
+   if(!dialog.open)return;
+   const trigger=data.triggers.find(t=>t.id===definition.trigger)?.label||definition.trigger;
+   results.replaceChildren(node('strong',trigger+' · '+r.delayMinutes+' min total wait'));
+   const path=new Map(r.steps.map(step=>[step.step,step]));
+   let elapsed=0;
+   definition.actions.forEach((a,index)=>{
+    const step=path.get(index+1),card=node('section');
+    const label=data.actions.find(x=>x.id===a.type)?.label||a.type;
+    card.append(node('strong',(index+1)+'. '+label));
+    if(!step)card.append(node('span','Skipped','muted'));
+    else{
+     if(a.type==='wait')elapsed=step.elapsedMinutes;
+     card.append(node('span',elapsed?'After '+elapsed+' min':'At start','muted'));
+     if(step.preview){
+      card.append(node('p','Subject: '+step.preview.subject),node('div',step.preview.body,'wf-test-body'),
+       node('small','Preview only. Live delivery requires approval and eligibility checks.'));
+     }else{
+      const detail=a.type==='condition'?a.value+' · '+(step.matched?'Yes':'No'):
+       a.type==='wait'?a.minutes+' min':a.value||a.stage||a.channel;
+      if(detail)card.append(node('p',detail));
+     }
+    }
+    results.append(card);
+   });
+  }catch(e){results.replaceChildren(node('strong','Test could not run'),node('p',e.message))}
+ }
  function editor(){
   const top=node('div',undefined,'section-heading');top.append(btn('Back to workflows',()=>{if(discard()){editing=null;dirty=false;render()}}),node('h2',def.name),node('span',editing.status==='active'?'Published':editing.status||'draft','automation-pill automation-'+(editing.status||'draft')));root.append(top,nav(['Builder','Settings','Enrolment History','Execution Logs'],detailTab,s=>{detailTab=s;render()}));
   const panel=node('section',undefined,'card');root.append(panel);
@@ -70,13 +114,12 @@ export async function mountGraphWorkspace(root,api){
     });
    }).catch(()=>{panel.textContent='Could not load the workflow editor. Reopen the Builder tab to retry.'});
   }
-  const controls=node('div',undefined,'actions wf-controls');if(editing.status!=='archived')controls.append(btn('Save draft',()=>act(save),'primary'));
-  if(editing.id&&editing.status!=='archived'){for(const [label,operation] of [['Test','test'],['Duplicate','duplicate'],['Pause','pause'],['Archive','archive'],['Publish','publish']])controls.append(btn(label,()=>act(async()=>{
+  const controls=node('div',undefined,'actions wf-controls');if(editing.status!=='archived')controls.append(btn('Save draft',()=>act(save),'primary'),btn('Test workflow',()=>act(testWorkflow)));
+  if(editing.id&&editing.status!=='archived'){for(const [label,operation] of [['Duplicate','duplicate'],['Pause','pause'],['Archive','archive'],['Publish','publish']])controls.append(btn(label,()=>act(async()=>{
    if(dirty)throw Error('Save the draft before continuing.');
    if(operation==='publish'&&prompt('Type PUBLISH to publish the saved version')!=='PUBLISH')return;
    if(['pause','archive'].includes(operation)&&!confirm(label+' this workflow and cancel pending actions?'))return;
    const r=await op(operation,{...idPayload(),confirmation:operation==='publish'?'PUBLISH':undefined});
-   if(operation==='test'){feedback.textContent='Synthetic preview — no delivery: '+r.steps.map(s=>s.type+(s.preview?' ('+s.preview.subject+')':'')).join(' → ');return}
    if(operation==='duplicate'){await open(r);return}await reload(editing.id);feedback.textContent=label+' complete.';
   }),operation==='publish'?'primary':'outline'))}
   (detailTab==='Builder'?top:panel).append(controls);if(editing.status==='archived')panel.append(node('p','Archived workflows are read-only.','muted'));

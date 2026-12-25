@@ -676,3 +676,11 @@ body.admin-body>.admin-header nav a[aria-current=page]{background:#373d76;color:
  .admin-body .workspace-top{gap:0}
  .admin-body .contact-controls .contact-field{flex-basis:100%}
 }
+
+.admin-body dialog.wf-test{width:min(560px,94vw);max-height:88dvh;overflow:auto;padding:20px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}
+.wf-test::backdrop{background:rgb(8 16 34 / .58)}
+.wf-test header,.wf-test section{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.wf-test h2,.wf-test section p{margin:0}
+.wf-test section{padding:16px;margin-top:12px;background:var(--background);border:1px solid var(--line);border-radius:10px}
+.wf-test section :is(p,div,small){flex-basis:100%;min-width:0}
+.wf-test-body{white-space:pre-wrap;line-height:1.55;padding:12px;border-radius:8px;background:var(--surface)}

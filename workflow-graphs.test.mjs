@@ -100,3 +100,26 @@ test('native tag addition and removal enrol once and workflow tag writes cannot 
  assert.equal(detail.workflows.length,2);
  assert.ok(detail.steps.length>=2);
 });
+
+test('preview unsaved steps, tag matching and personalised email without writing',t=>{
+ const f=fixture(t),template=f.template(),w=f.save([{type:'wait',minutes:1}]);
+ const ref={id:w.id,revision:w.revision};
+ const definition={trigger:'appointment.confirmed',actions:[
+  {type:'add_tag',value:'Ready'},{type:'condition',value:'ready',ifFalse:4},
+  {type:'wait',minutes:30},{type:'send_email',templateId:template.id},
+  {type:'remove_tag',value:'READY'},{type:'condition',value:'Ready',ifFalse:7},
+  {type:'send_email',templateId:template.id}
+ ]};
+ const changes=()=>f.db.prepare('SELECT total_changes() AS n').get().n;
+ const before=changes();
+ for(const payload of [{definition},{...ref,definition}]){
+  const r=f.op('test',payload);
+  assert.equal(r.delivery,false);
+  assert.equal(r.delayMinutes,30);
+  assert.deepEqual(r.steps.map(s=>s.step),[1,2,3,4,5,6]);
+  assert.deepEqual(r.steps[3].preview,{subject:'Hello Alex',body:'Synthetic only'});
+ }
+ assert.equal(f.op('test',ref).delayMinutes,1);
+ assert.throws(()=>f.op('test',{...ref,definition,revision:0}));
+ assert.equal(changes(),before);
+});
