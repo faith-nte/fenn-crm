@@ -1,3 +1,4 @@
+import {marketingLink,migrateUnsubscribe} from './marketing-unsubscribe.mjs';
 import {atomic} from './store.mjs';
 import {auditMailbox,recipients} from './outbound-policy.mjs';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
@@ -124,6 +125,7 @@ export function smtpService(db,{env=process.env,demo=false,inbox,resolve=lookup,
     db.prepare('INSERT INTO smtp_evidence(revision,verified_at) VALUES(?,?) ON CONFLICT(revision) DO UPDATE SET verified_at=excluded.verified_at').run(row.revision,Date.now());
     return status();
   }
+  migrateUnsubscribe(db);
   async function send({requestId,contactId,expectedRecipient,expectedMailbox,category='transactional',subject,body,sendId=requestId,conversationId="",original},test=false,manual=false){
     const row=current(), config=status(), to=normalize(expectedRecipient);
     if(!(test?config.testEnabled&&to===owner:manual?config.manualReady:config.ready))fail('SMTP blocked. Check Developer Settings → Email.');
@@ -147,6 +149,7 @@ export function smtpService(db,{env=process.env,demo=false,inbox,resolve=lookup,
     if(!(test?latest.testEnabled:manual?latest.manualReady:latest.ready))fail('SMTP disabled during delivery.');
     if(!communicationAllowed(db,contactId,'email',category,to))fail('Communication policy blocks delivery.');
     if(conversationId&&!db.prepare('SELECT 1 FROM conversations WHERE id=? AND contact_id=?').get(conversationId,contactId))fail('Conversation mismatch.');
+    const optout=category==='marketing'?marketingLink(db,env,to):null;
     const token=randomUUID();
     const messageId='<'+token+'@'+config.sender.split('@')[1]+'>';
     const {bcc}=recipients(to), envelope={from:config.sender,to:[to,...bcc]};
@@ -159,9 +162,9 @@ export function smtpService(db,{env=process.env,demo=false,inbox,resolve=lookup,
     let result;
     try{
       result=await client.sendMail({from:{name:config.senderName,address:config.sender},to:{address:to},replyTo:config.replyTo,
-        subject,text:body,messageId,envelope,inReplyTo:original?.internetId,
+        subject,text:optout?body+"\n\nUnsubscribe from marketing emails: "+optout:body,messageId,envelope,inReplyTo:original?.internetId,
         references:original?[...new Set([...original.references,original.internetId])].slice(-12):undefined,
-        headers:{'X-Fenn-Outbound':'1',...(env.CRM_POSTMARK_WEBHOOK_SECRET?{'X-PM-Metadata-fenn':token}:{})}});
+        headers:{...(optout?{'List-Unsubscribe':'<'+optout+'>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}:{}),'X-Fenn-Outbound':'1',...(env.CRM_POSTMARK_WEBHOOK_SECRET?{'X-PM-Metadata-fenn':token}:{})}});
       if(!envelope.to.every(address=>result.accepted?.map(normalize).includes(address)))throw Error();
     }catch(e){
       // A lost final DATA response is ambiguous. Only release known non-submissions.
