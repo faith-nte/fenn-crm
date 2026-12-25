@@ -3,7 +3,7 @@ import {moveOpportunityInTransaction} from './growth.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {atomic} from './store.mjs';
 import {enqueue} from './native-outbox.mjs';
-import {templateVersion,renderTemplate,sampleContext} from './marketing-automation.mjs';
+import {audit,templateVersion,renderTemplate,sampleContext} from './marketing-automation.mjs';
 import {preferences,setPreferences,communicationAllowed} from './communication-policy.mjs';
 const fail=m=>{throw Error(m)};
 const txt=(v,n)=>typeof v==='string'&&v.trim()&&v.trim().length<=n?v.trim():fail('Invalid text');
@@ -93,6 +93,56 @@ export function saveGraph(db,input,at=Date.now()){
  }return get(db,id);
  });
 }
+function testRecipient(db,target){
+ if(!target)return {name:sampleContext.name,tags:[],reason:'Sample contact. Preview only.'};
+ const fields='SELECT id,name,email,tags FROM contacts WHERE ';
+ let c;
+ if(target.id){
+  c=db.prepare(fields+'id=?').get(txt(target.id,256));
+  if(!c||contactArchived(db,c.id))fail('Choose an active contact.');
+ }else{
+  const email=txt(target.email,254).toLowerCase();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))fail('Enter a valid email address.');
+  const matches=db.prepare(fields+'lower(trim(email))=? LIMIT 2').all(email);
+  if(matches.length>1)fail('More than one contact uses this email. Search by name to preview.');
+  if(!matches.length)return {email,name:target.name?txt(target.name,120):'there',tags:[],reason:'No CRM match. Preview only. No contact created.'};
+  c=matches[0];
+  if(contactArchived(db,c.id))fail('Choose an active contact.');
+ }
+ const tags=JSON.parse(c.tags);
+ if(!Array.isArray(tags))fail('Invalid contact tags.');
+ const email=(c.email||'').trim().toLowerCase();
+ let reason='';
+ if(!email||db.prepare('SELECT count(*) n FROM contacts WHERE lower(trim(email))=?').get(email).n!==1)
+  reason='A unique contact email is required to send.';
+ else if(!communicationAllowed(db,c.id,'email','marketing',email))
+  reason='Sending blocked by contact restrictions or missing email permission.';
+ return {id:c.id,name:c.name,email,tags,reason};
+}
+
+// Recompute the selected path and message on confirmation. Never trust client content.
+export async function sendGraphTest(db,input,{enabled,mail}){
+ if(!enabled||!mail?.mailbox())fail('Workflow test delivery is disabled.');
+ if(input.confirmation!=='SEND TEST'||typeof input.requestId!=='string'||!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.requestId))fail('Confirm this email test.');
+ const r=graphOperation(db,{...input,operation:'test'});
+ const step=r.steps.find(s=>s.step===input.step);
+ if(!step?.preview||!step.fingerprint||input.fingerprint!==step.fingerprint)
+  fail('Recipient, permissions or message changed. Preview again.');
+ const requestId='workflow-test:'+input.requestId;
+ const job={key:requestId,type:'workflow_test'};
+ if(db.prepare('SELECT 1 FROM native_automation_audit WHERE job_key=?').get(requestId))fail('Test already requested. Check delivery history.');
+ audit(db,job,'pending','Single workflow test confirmed');
+ try{
+  await mail.send({requestId,contactId:r.recipient.id,expectedRecipient:r.recipient.email,
+   expectedMailbox:mail.mailbox(),category:'marketing',sendId:null,
+   subject:'[CRM TEST] '+step.preview.subject,body:step.preview.body});
+  audit(db,job,'sent','Workflow test accepted by SMTP');
+  return {accepted:true};
+ }catch(e){
+  audit(db,job,'uncertain','Workflow test failed or unconfirmed');
+  throw Error('Delivery unconfirmed. Check email history before retrying.');
+ }
+}
 export function graphOperation(db,input,at=Date.now()){
  if(input.operation==='folder'){const id=randomUUID();db.prepare('INSERT INTO workflow_folders VALUES(?,?,?)').run(id,txt(input.name,100),at);return {id}}
  if(input.operation==='save')return saveGraph(db,input,at);
@@ -108,7 +158,8 @@ export function graphOperation(db,input,at=Date.now()){
  if(input.operation==='test'){
  const saved=input.id || input.definition===undefined ? checked(db,input) : null;
  const d=validate(db,input.definition===undefined?JSON.parse(saved.draft):input.definition);
- const tags=[],steps=[];let name=sampleContext.name,delay=0;
+ const {tags,...recipient}=testRecipient(db,input.target);
+ const steps=[];let name=recipient.name,delay=0,blocked=recipient.reason;
  for(let i=0;i<d.actions.length;){const a=d.actions[i],result={type:a.type,step:i+1};steps.push(result);i++;
  const tagIndex=()=>tags.findIndex(t=>tagsEqual(db,t,a.value));
  if(a.type==='add_tag'){if(tagIndex()<0)tags.push(canonicalTag(db,a.value))}
@@ -116,10 +167,17 @@ export function graphOperation(db,input,at=Date.now()){
  else if(a.type==='update_contact')name=a.value;
  else if(a.type==='condition'){result.matched=tagIndex()>=0;if(!result.matched)i=a.ifFalse}
  else if(a.type==='wait'){delay+=a.minutes;result.elapsedMinutes=delay}
- else if(a.type==='send_email')result.preview=renderTemplate(templateVersion(db,a.templateId,a.templateVersion),{...sampleContext,name});
+ else if(a.type==='enable_dnd'&&a.channel!=='sms')blocked='This workflow step follows an email restriction.';
+ else if(a.type==='send_email'){
+  const template=templateVersion(db,a.templateId,a.templateVersion);
+  result.preview=renderTemplate(template,{...(input.target?{service:'Fenn Digital services'}:sampleContext),name});
+  if(template.archived)result.blocked='Archived templates are preview only.';
+  else if(blocked)result.blocked=blocked;
+  else result.fingerprint=hash(JSON.stringify([recipient.id,recipient.email,result.step,result.preview]));
+ }
  else if(a.type==='remove_from_workflow')break;
  }
- return {synthetic:true,delivery:false,steps,delayMinutes:delay};
+ return {synthetic:true,delivery:false,recipient,steps,delayMinutes:delay};
  }
  return atomic(db,()=>{
  if(input.operation==='settings'){

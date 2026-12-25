@@ -53,24 +53,71 @@ export async function mountGraphWorkspace(root,api){
  async function testWorkflow(){
   const dialog=node('dialog',undefined,'wf-test');
   dialog.setAttribute('aria-labelledby','wf-test-title');
-  const title=node('h2','Workflow test'),results=node('div','Simulating steps…');
+  const title=node('h2','Workflow test'),results=node('div');
   title.id='wf-test-title';
   results.setAttribute('aria-live','polite');
   const header=node('header');
   header.append(title,btn('Close',()=>dialog.close()));
-  dialog.append(header,node('p','Sample contact Alex starts with no tags. No messages sent or records changed.','muted'),results);
-  dialog.onclose=()=>dialog.remove();
+  const picker=node('div',undefined,'wf-test-picker');
+  const mode=select([['crm','Search CRM contacts'],['manual','Enter an email address'],['sample','Use sample contact Alex']],'crm');
+  const fields=node('div'),search=input('','search'),email=input('','email'),name=input();
+  search.placeholder='Search by name, email or phone';
+  const matches=node('div',undefined,'wf-test-matches'),notice=node('small');
+  notice.setAttribute('role','status');
+  let selected=null,generation=0,timer;
+  const preview=btn('Preview workflow',runPreview,'primary');
+  const edit=btn('Change contact',()=>{results.replaceChildren();picker.hidden=false;edit.hidden=true;mode.focus()});
+  edit.hidden=true;
+  function lookup(){
+   const id=++generation;
+   clearTimeout(timer);selected=null;matches.replaceChildren();
+   preview.disabled=true;
+   notice.textContent='Finding contacts…';
+   timer=setTimeout(async()=>{
+    try{
+     const r=await api('contacts?'+new URLSearchParams({q:search.value.trim(),offset:0}));
+     if(!dialog.open||id!==generation)return;
+     notice.textContent=r.total>8?'Showing 8 matches. Type more to narrow the list.':r.total?'Select a contact to preview.':'No matches. Try another search or enter an email.';
+     for(const c of r.contacts.slice(0,8)){
+      const option=btn('',()=>{
+       for(const b of matches.children)b.setAttribute('aria-pressed',String(b===option));
+       selected=c.id;preview.disabled=false;notice.textContent='Selected '+c.name;
+      });
+      option.append(node('strong',c.name),node('span',c.email||c.phone||'No email'));
+      option.setAttribute('aria-pressed','false');matches.append(option);
+     }
+    }catch(e){if(id===generation)notice.textContent=e.message}
+   },180);
+  }
+  search.oninput=lookup;
+  mode.onchange=()=>{
+   generation++;clearTimeout(timer);fields.replaceChildren();preview.disabled=false;
+   if(mode.value==='crm'){fields.append(field('Find contact',search),matches,notice);lookup()}
+   if(mode.value==='manual')fields.append(field('Email address',email),field('Name for unmatched preview (optional)',name),
+    node('small','A matched address uses the CRM name and tags. Unmatched addresses can only be previewed.'));
+  };
+  picker.append(field('Test contact',mode),fields,preview);
+  dialog.append(header,node('p','Preview first. Only a separately confirmed email can be sent. No workflow enrolment.','muted'),picker,edit,results);
+  dialog.onclose=()=>{clearTimeout(timer);dialog.remove()};
   document.body.append(dialog);
   dialog.showModal();
+  const base={...(editing.id?idPayload():{}),definition:def.definition};
+  if(!base.definition.actions.length){picker.hidden=true;results.textContent='Add an action before testing this workflow.';return}
+  mode.onchange();search.focus();
+  async function runPreview(){
+   const target=mode.value==='crm'?{id:selected}:mode.value==='manual'?{email:email.value.trim(),name:name.value.trim()}:null;
+   if(mode.value==='manual'&&(!email.value||!email.reportValidity())){email.focus();return}
+   if(mode.value==='crm'&&!selected)return;
+   picker.hidden=true;results.textContent='Simulating steps…';
   const definition=def.definition;
   try{
    if(!definition.actions.length)throw Error('Add an action before testing this workflow.');
    const missing=definition.actions.findIndex(a=>a.type==='send_email'&&!a.templateId);
    if(missing>=0)throw Error('Choose a template for the email in step '+(missing+1)+'.');
-   const r=await op('test',{...(editing.id?idPayload():{}),definition});
+   const r=await op('test',{...base,target});
    if(!dialog.open)return;
    const trigger=data.triggers.find(t=>t.id===definition.trigger)?.label||definition.trigger;
-   results.replaceChildren(node('strong',trigger+' · '+r.delayMinutes+' min total wait'));
+   results.replaceChildren(node('p',[r.recipient.name,r.recipient.email].filter(Boolean).join(' · ')),node('strong',trigger+' · '+r.delayMinutes+' min total wait'));
    const path=new Map(r.steps.map(step=>[step.step,step]));
    let elapsed=0;
    definition.actions.forEach((a,index)=>{
@@ -83,7 +130,21 @@ export async function mountGraphWorkspace(root,api){
      card.append(node('span',elapsed?'After '+elapsed+' min':'At start','muted'));
      if(step.preview){
       card.append(node('p','Subject: '+step.preview.subject),node('div',step.preview.body,'wf-test-body'),
-       node('small','Preview only. Live delivery requires approval and eligibility checks.'));
+       node('small',[step.blocked,!r.testDeliveryEnabled&&'Test sending is disabled. Check workflow delivery and SMTP settings.'].filter(Boolean).join(' ')||'No email sent yet.'));
+      if(step.fingerprint){
+       const send=btn('Send test email',async()=>{
+        if(!confirm('Send one real test email now to '+r.recipient.name+' <'+r.recipient.email+'>?\n\n[CRM TEST] '+step.preview.subject+'\n\nThe workflow delay will be skipped.'))return;
+        send.disabled=true;edit.disabled=true;
+        const state=card.querySelector('small');state.textContent='Sending…';
+        try{
+         await op('send_test_email',{...base,target,step:step.step,fingerprint:step.fingerprint,
+          requestId:crypto.randomUUID(),confirmation:'SEND TEST'});
+         state.textContent='Test email accepted by SMTP.';
+        }catch(e){state.textContent=e.message}finally{edit.disabled=false}
+       },'primary');
+       send.disabled=!r.testDeliveryEnabled;
+       card.append(send);
+      }
      }else{
       const detail=a.type==='condition'?a.value+' · '+(step.matched?'Yes':'No'):
        a.type==='wait'?a.minutes+' min':a.value||a.stage||a.channel;
@@ -92,7 +153,8 @@ export async function mountGraphWorkspace(root,api){
     }
     results.append(card);
    });
-  }catch(e){results.replaceChildren(node('strong','Test could not run'),node('p',e.message))}
+  }catch(e){results.replaceChildren(node('strong','Test could not run'),node('p',e.message))}finally{edit.hidden=false;dialog.scrollTop=0}
+  }
  }
  function editor(){
   const top=node('div',undefined,'section-heading');top.append(btn('Back to workflows',()=>{if(discard()){editing=null;dirty=false;render()}}),node('h2',def.name),node('span',editing.status==='active'?'Published':editing.status||'draft','automation-pill automation-'+(editing.status||'draft')));root.append(top,nav(['Builder','Settings','Enrolment History','Execution Logs'],detailTab,s=>{detailTab=s;render()}));

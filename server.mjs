@@ -6,7 +6,7 @@ import {statistics} from './marketing-stats.mjs';
 import {folders,organise} from './marketing-library.mjs';
 import {smartLists,migrateCampaigns,runCampaigns,campaigns,campaignAction} from './marketing-campaigns.mjs';
 import {migratePreferences,communicationAllowed,setPreferences} from './communication-policy.mjs';
-import {migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
+import {sendGraphTest,migrateGraphs,graphHandlers,graphWorkspace,graphOperation,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {migrateOutbox,worker,receiveWebhook,replay,eventHistory,deadLetters} from './native-outbox.mjs';
 import {definitions,saveDefinition,definitionAction} from './automation-definitions.mjs';
 import {triggerDefinitions} from './marketing-automation.mjs';
@@ -355,7 +355,13 @@ const server = createServer(async (request, response) => {
     if (method === 'POST') {
       if(path==='/admin/api/automation/graphs'){
         if(!request.headers.origin)throw new BookingError(403,'Owner origin required');
-        try{return json(response,graphOperation(db,await input(request)))}catch(e){throw new BookingError(400,e.message)}
+        try{
+          const payload=await input(request);
+          if(payload.operation==='send_test_email')return json(response,await sendGraphTest(db,payload,{enabled:automationDeliveryReady(),mail:smtp}));
+          const result=graphOperation(db,payload);
+          if(payload.operation==='test')result.testDeliveryEnabled=automationDeliveryReady();
+          return json(response,result);
+        }catch(e){throw new BookingError(400,e.message)}
       }
       if(path==='/admin/api/contact-preferences'){
         if(!request.headers.origin)throw new BookingError(403,'Owner origin required');

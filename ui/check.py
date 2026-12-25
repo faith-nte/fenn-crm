@@ -67,6 +67,10 @@ def check(page):
        headers={"Origin":page.url.split("/admin/")[0]},
        data={"name":"Welcome Email","kind":"transactional","subject":"Welcome, {{name}}","body":"Hello {{name}}, your appointment is booked."})
     assert response.ok,response.text()
+    response=page.request.post(page.url.split("/admin/")[0]+"/admin/api/contacts",
+       headers={"Origin":page.url.split("/admin/")[0]},
+       data={"firstName":"Rae","lastName":"Example","email":"rae@example.invalid"})
+    assert response.ok,response.text()
     page.reload()
     workspace = page.locator("#graph-workspace")
     panel = workspace.locator(".fs-studio aside")
@@ -99,11 +103,59 @@ def check(page):
     for width in (1400,390):
         page.set_viewport_size({"width":width,"height":830})
         button("Test workflow")
+        dialog.get_by_label("Find contact").fill("rae@example.invalid")
+        dialog.get_by_role("button",name="Rae Example",exact=False).click()
+        dialog.get_by_role("button",name="Preview workflow").click()
+        dialog.get_by_text("Subject: Welcome, Rae").wait_for()
+        assert "missing email permission" in dialog.inner_text()
+        assert not dialog.get_by_role("button",name="Send test email").count()
+        dialog.get_by_role("button",name="Change contact").click()
+        dialog.get_by_label("Test contact").select_option("manual")
+        dialog.get_by_label("Email address",exact=True).fill("unmatched@example.invalid")
+        dialog.get_by_label("Name for unmatched preview",exact=False).fill("Robin")
+        dialog.get_by_role("button",name="Preview workflow").click()
+        dialog.get_by_text("Subject: Welcome, Robin").wait_for()
+        assert "No CRM match" in dialog.inner_text()
+        dialog.get_by_role("button",name="Change contact").click()
+        dialog.get_by_label("Test contact").select_option("sample")
+        dialog.get_by_role("button",name="Preview workflow").click()
         dialog.get_by_text("Subject: Welcome, Alex").wait_for()
         assert "Hello Alex, your appointment is booked." in dialog.inner_text()
         assert "After 30 min" in dialog.inner_text()
         assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth")
         dialog.get_by_role("button",name="Close").click()
+    # Intercept both preview and send in the demo to exercise the confirmation
+    # without enabling any delivery setting or contacting a provider.
+    sent=[]
+    def simulate(route):
+        payload=route.request.post_data_json
+        if payload["operation"]=="send_test_email":
+            sent.append(payload)
+            route.fulfill(json={"accepted":True})
+        elif payload["operation"]=="test":
+            data=route.fetch().json()
+            data["testDeliveryEnabled"]=True
+            step=data["steps"][-1]
+            step.pop("blocked",None)
+            step["fingerprint"]="demo"
+            route.fulfill(json=data)
+        else:
+            route.continue_()
+    url="**/admin/api/automation/graphs"
+    page.route(url,simulate)
+    button("Test workflow")
+    dialog.get_by_role("button",name="Rae Example",exact=False).click()
+    dialog.get_by_role("button",name="Preview workflow").click()
+    send=dialog.get_by_role("button",name="Send test email")
+    page.once("dialog",lambda d:d.dismiss())
+    send.click()
+    assert not sent
+    page.once("dialog",lambda d:d.accept())
+    send.click()
+    dialog.get_by_text("Test email accepted by SMTP.",exact=True).wait_for()
+    assert len(sent)==1 and sent[0]["step"]==2 and send.is_disabled()
+    dialog.get_by_role("button",name="Close").click()
+    page.unroute(url,simulate)
     page.set_viewport_size({"width":1400,"height":880})
     page.once("dialog",lambda d:d.accept())
     button("Back to workflows")
