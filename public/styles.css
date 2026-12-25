@@ -5,9 +5,10 @@
   --background: #FFFDFA;
   --surface: #fff;
   --line: #E8E6E3;
-  --navy: #603943;
+  --fenn-primary: #603943;
+  --navy: var(--fenn-primary);
   --navy-deep: #40262D;
-  --blue: #603943;
+  --blue: var(--fenn-primary);
   --blue-dark: #40262D;
   --wash: #F5EFEC;
   --error: #a1212a;
@@ -514,9 +515,9 @@ button.billing-notice-template{display:flex;flex-direction:column;text-align:lef
 /* CRM workspace tokens. Public booking and billing pages retain their own branding. */
 body.admin-body {
   --ink:#19233a; --muted:#53617a; --background:#f5f7fb; --surface:#fff;
-  --line:#dee4ee; --control:#bbc6d8; --wash:#eef1ff; --soft:#f6f8fc;
-  --accent:#5046d8; --accent-hover:#4035bc; --blue:#483dc8; --blue-dark:#30278f;
-  --focus:#6557df; --error:#ad2537; --navy:var(--blue); --navy-deep:var(--ink);
+  --line:#dee4ee; --control:#bbc6d8; --wash:#f7ecef; --soft:#f6f8fc;
+  --accent:var(--fenn-primary); --accent-hover:#40262d; --blue:var(--fenn-primary); --blue-dark:#40262d;
+  --focus:#804d59; --error:#ad2537; --navy:var(--blue); --navy-deep:var(--ink);
   --border:var(--line); --success:#107255; --route:#72839b; --branch:#a54e21;
   --dots:#c8d0de; --shadow:0 2px 5px #14285306,0 1px 2px #14285304;
   color-scheme:light; color:var(--ink); background:var(--background);
@@ -525,9 +526,9 @@ body.admin-body {
 }
 body.admin-body.ws-dark {
   --ink:#f1f4fc; --muted:#b1bed4; --background:#0e1524; --surface:#182237;
-  --line:#34425b; --control:#566880; --wash:#29355a; --soft:#202e46;
-  --accent:#5e53db; --accent-hover:#5144c7; --blue:#b6baff; --blue-dark:#e2e4ff;
-  --focus:#aca7ff; --error:#ffa4ab; --success:#65d9b4; --route:#96abc5;
+  --line:#34425b; --control:#566880; --wash:#47303b; --soft:#202e46;
+  --accent:var(--fenn-primary); --accent-hover:#804d59; --blue:#f0bdcb; --blue-dark:#ffe6ed;
+  --focus:#e6a7b9; --error:#ffa4ab; --success:#65d9b4; --route:#96abc5;
   --branch:#ffb285; --dots:#36445a; --shadow:0 2px 6px #03081329;
   color-scheme:dark; color:var(--ink);background:var(--background)
 }
@@ -588,7 +589,7 @@ body.admin-body.ws-dark {
  font-size:14px;font-weight:600;color:var(--muted);min-height:42px;
 }
 .admin-body .admin-shell .wf-tabs button.wf-selected,.admin-body #marketing .marketing-tabs button[aria-pressed=true]{
- box-shadow:inset 0 -3px var(--accent);color:var(--blue);background:transparent;
+ box-shadow:inset 0 -3px var(--blue);color:var(--blue);background:transparent;
 }
 .admin-body .admin-shell .wf-tabs button:hover:not(:disabled){background:transparent;color:var(--ink)}
 .admin-body :is(.wf-tabs,.marketing-tabs) button:focus-visible{outline-offset:-3px}
@@ -614,19 +615,19 @@ body.admin-body.ws-dark {
 #quick-empty{padding:24px 0;text-align:center}
 body.admin-body>.admin-header{background:#101a31;border:0;color:#fff}
 .admin-body .admin-header .brand{font-size:17px;letter-spacing:-.025em;color:#fff;gap:10px}
-.admin-body .admin-header .monogram{background:#6259e7;color:white;border-radius:10px;width:34px;height:34px;font:750 21px system-ui;display:grid;place-items:center}
-.admin-body .admin-header .crm-label{font-size:11px;letter-spacing:.04em;color:#d0d7ff;background:#2b3755;border-radius:5px;padding:3px 5px;margin-left:3px}
+.admin-body .admin-header .monogram{background:var(--fenn-primary);color:white;border-radius:10px;width:34px;height:34px;font:750 21px system-ui;display:grid;place-items:center}
+.admin-body .admin-header .crm-label{font-size:11px;letter-spacing:.04em;color:#e2e8f3;background:#2b3755;border-radius:5px;padding:3px 5px;margin-left:3px}
 .admin-body .admin-header nav{gap:22px;flex-wrap:nowrap}
 .nav-group{display:grid;gap:3px;min-width:0}
 .nav-group-name{padding:0 12px 6px;color:#9caecb;letter-spacing:.11em;text-transform:uppercase;font-size:10.5px;font-weight:650}
 .admin-body>.admin-header nav a{font-size:14px;font-weight:500;line-height:1.35;min-height:41px;border-radius:9px;color:#c9d4e7;gap:11px;padding:10px 12px}
 .admin-body .nav-icon{display:inline-grid;place-items:center;width:19px}
 .admin-body>.admin-header nav a:hover{color:#fff;background:#21304c}
-body.admin-body>.admin-header nav a[aria-current=page]{background:#373d76;color:#fff;box-shadow:none;font-weight:650}
-.admin-body>.admin-header nav a[aria-current=page] svg{color:#c4c5ff}
+body.admin-body>.admin-header nav a[aria-current=page]{background:var(--fenn-primary);color:#fff;box-shadow:inset 3px 0 #e6a7b9;font-weight:650}
+.admin-body>.admin-header nav a[aria-current=page] svg{color:#ffdae4}
 .admin-body>.admin-header .preview{border-color:#394866;background:#1d2943;color:#fff;font-size:13px}
 .admin-body>.admin-header .preview:hover{background:#2b3955}
-.admin-body>.admin-header a:focus-visible{outline-color:#c9caff;outline-offset:-2px}
+.admin-body>.admin-header a:focus-visible{outline-color:#f0bdcb;outline-offset:-2px}
 @media(min-width:1080px){
  .admin-body>.admin-header:has(+.admin-shell){gap:30px;padding-block:20px}
  .admin-body>.admin-header nav{flex-wrap:nowrap;gap:22px}
@@ -684,3 +685,5 @@ body.admin-body>.admin-header nav a[aria-current=page]{background:#373d76;color:
 .wf-test section{padding:16px;margin-top:12px;background:var(--background);border:1px solid var(--line);border-radius:10px}
 .wf-test section :is(p,div,small){flex-basis:100%;min-width:0}
 .wf-test-body{white-space:pre-wrap;line-height:1.55;padding:12px;border-radius:8px;background:var(--surface)}
+
+.admin-body.ws-dark .admin-shell :is(.primary,.fs-done,.wf-controls label select:has(option[value="scratch"])){border-color:#c48a9b}

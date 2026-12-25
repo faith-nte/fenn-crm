@@ -61,7 +61,7 @@ body:has(.fs-panel) {
   border-radius: 0;
 }
 #graph-workspace:has(.fs-panel) > .wf-tabs button.wf-selected {
-  box-shadow: inset 0 -3px var(--accent);
+  box-shadow: inset 0 -3px var(--blue);
 }
 #graph-workspace:has(.fs-panel) .wf-controls {
   margin: 0 0 0 auto;
@@ -202,9 +202,10 @@ body:has(.fs-panel) {
   background: #eaf2ff;
   color: #3266b6;
 }
-.fs-icon.plum {
-  background: #ecebff;
-  color: #4a3cc5;
+.fs-icon.plum,
+.fs-icon.purple {
+  background: var(--wash);
+  color: var(--blue);
 }
 .fs-icon.green {
   background: #e2f5ef;
@@ -213,10 +214,6 @@ body:has(.fs-panel) {
 .fs-icon.amber {
   background: #fff1d9;
   color: #9e5c12;
-}
-.fs-icon.purple {
-  background: #efeaff;
-  color: #744db6;
 }
 .fs-icon.red {
   background: #fdebea;
@@ -518,7 +515,7 @@ body:has(.fs-panel) {
 }
 #graph-workspace:has(.fs-panel) > .wf-tabs button.wf-selected {
   color: var(--blue);
-  box-shadow: inset 0 -3px var(--accent);
+  box-shadow: inset 0 -3px var(--blue);
 }
 #graph-workspace:has(.fs-panel) > .section-heading:not(:first-child) {
   padding-block: 15px;
