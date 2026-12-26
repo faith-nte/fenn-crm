@@ -159,3 +159,13 @@ test('Approved Webcare service never grants marketing permission or clears a sup
   assert.equal(f.calls.length,1);
   assert.equal(f.history().events[0].result,'suppressed');
 });
+
+import {webcareReader} from './webcare.mjs';
+test('Webcare can use a separate live reader without enabling live billing writes',()=>{
+ const main={mode:'test',configured:true},read={mode:'live',configured:true,secret:'synthetic',accountId:'acct_test'};
+ const env={CRM_WEBCARE_READER:'billing-notices',CRM_WEBCARE_ACCOUNT:read.accountId};
+ assert.equal(webcareReader(main,read,{}),main);
+ assert.equal(webcareReader(main,read,env).mode,'live');
+ assert.equal(webcareReader(main,read,{...env,CRM_WEBCARE_ACCOUNT:'acct_other'}).configured,false);
+ assert.equal(main.mode,'test');
+});

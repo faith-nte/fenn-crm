@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { atomic } from './store.mjs';
 import { bookingPreferences, rememberPreferences, matchesPreferences, enqueueConfirmed } from './notifications.mjs';
 
@@ -112,7 +112,20 @@ export function bookingDays(schedule, now = Date.now()) {
   });
 }
 
-export function bookingService(db, google, { demo = false, clock = Date.now } = {}) {
+export function bookingService(db, google, { demo = false, clock = Date.now, managementKey, origin } = {}) {
+  // Keep both slots unavailable while a provider write has an unknown outcome.
+  db.exec('CREATE TABLE IF NOT EXISTS booking_services(booking_id TEXT PRIMARY KEY REFERENCES bookings(id),service TEXT NOT NULL)');
+  const serviceOf=id=>db.prepare('SELECT service FROM booking_services WHERE booking_id=?').get(id)?.service||'';
+  const hold = db.prepare('SELECT * FROM booking_changes WHERE booking_id=?');
+  const held = (from, until) => db.prepare(
+    'SELECT 1 FROM booking_changes WHERE hold_from < ? AND hold_until > ?').get(until, from);
+  const sign = id => createHmac('sha256',managementKey).update('manage-v1:'+id).digest('hex');
+  const link = id => origin + '/book' + (serviceOf(id)?'/'+encodeURIComponent(serviceOf(id)):'') + '?edit=1#manage=' + id + '.' + sign(id);
+  const matches = (event,row) => event?.status === 'confirmed' &&
+    event.extendedProperties?.private?.fennCrmBookingId === row.id &&
+    Date.parse(event.start?.dateTime) === row.starts && Date.parse(event.end?.dateTime) === row.ends;
+  const ready = (event,row) => matches(event,row) && /^https:\/\/meet\.google\.com\/[a-z-]+$/.test(event.hangoutLink);
+  const pending = () => new BookingError(503,'Calendar confirmation pending. Retry the same request or contact the organiser.');
   async function availability(day, schedule, connection) {
     const options = candidates(day, schedule, clock());
     if (!options.length) return [];
@@ -123,14 +136,14 @@ export function bookingService(db, google, { demo = false, clock = Date.now } = 
     const local = localBlocks(db, from, until);
     return options.filter((option) =>
       !external.some((block) => overlaps(option.from, option.until, block.start, block.end))
-      && !local.some((block) => overlaps(option.from, option.until, block.start, block.end)))
+      && !held(option.from, option.until) && !local.some((block) => overlaps(option.from, option.until, block.start, block.end)))
       .map((option) => ({ start: new Date(option.start).toISOString(), end: new Date(option.end).toISOString() }));
   }
 
   const get = db.prepare('SELECT * FROM bookings WHERE id = ?');
   const release = db.prepare("UPDATE bookings SET state='released' WHERE id=? AND state='pending'");
   const eventId = (id) => createHash('sha256').update('fenn-booking:' + id).digest('hex');
-  const result = (row) => ({ id: row.id, start: new Date(row.starts).toISOString(), end: new Date(row.ends).toISOString(), state: row.state, demo });
+  const result = (row) => ({ id: row.id, start: new Date(row.starts).toISOString(), end: new Date(row.ends).toISOString(), state: row.state, demo, ...(managementKey ? {manage:link(row.id)} : {}) });
 
   function finish(id) {
     return atomic(db, () => {
@@ -153,11 +166,11 @@ export function bookingService(db, google, { demo = false, clock = Date.now } = 
 
   async function reconcile(from, until) {
     const stale = db.prepare(
-      "SELECT id,calendar FROM bookings WHERE state='pending' AND created_at<? AND blocked_from<? AND blocked_until>? LIMIT 5"
+      "SELECT * FROM bookings WHERE state='pending' AND created_at<? AND blocked_from<? AND blocked_until>? LIMIT 5"
     ).all(clock() - 120_000, until, from);
     for (const row of stale) {
       const prior = await google.getEvent(row.calendar, eventId(row.id));
-      if (prior?.extendedProperties?.private?.fennCrmBookingId === row.id && prior.status !== 'cancelled') finish(row.id);
+      if (managementKey ? ready(prior,row) : prior?.extendedProperties?.private?.fennCrmBookingId === row.id && prior.status !== 'cancelled') finish(row.id);
       else if (!prior || prior.status === 'cancelled') release.run(row.id);
     }
   }
@@ -179,16 +192,17 @@ export function bookingService(db, google, { demo = false, clock = Date.now } = 
     const { row, fresh } = atomic(db, () => {
       const existing = get.get(id);
       if (existing) {
-        if (existing.email !== email || existing.starts !== starts || existing.name !== name || existing.notes !== notes || !matchesPreferences(db,id,prefs)) {
+        if (serviceOf(id)!==(schedule.service||'') || existing.email !== email || existing.starts !== starts || existing.name !== name || existing.notes !== notes || !matchesPreferences(db,id,prefs)) {
           throw new BookingError(409, 'Start a new booking to change those details.');
         }
         if (existing.state === 'released') throw new BookingError(409, 'That time is no longer available. Choose another.');
         return { row: existing, fresh: false };
       }
       const slot = candidates(localDate(starts, schedule.timezone), schedule, clock()).find((item) => item.start === starts);
-      if (!slot || localBlocks(db, slot.from, slot.until).length) throw new BookingError(409, 'That time is no longer available. Choose another.');
+      if (!slot || held(slot.from, slot.until) || localBlocks(db, slot.from, slot.until).length) throw new BookingError(409, 'That time is no longer available. Choose another.');
       db.prepare("INSERT INTO bookings VALUES (?,NULL,?,?,?,?,?,?,?,'pending',?,?)")
         .run(id, name, email, notes, slot.start, slot.end, slot.from, slot.until, demo ? 'demo' : connection.target, clock());
+      if(schedule.service)db.prepare('INSERT INTO booking_services VALUES(?,?)').run(id,schedule.service);
       rememberPreferences(db,id,prefs);
       return { row: get.get(id), fresh: true };
     });
@@ -197,7 +211,7 @@ export function bookingService(db, google, { demo = false, clock = Date.now } = 
     const googleId = eventId(id);
     if (!fresh) {
       const prior = await google.getEvent(row.calendar, googleId);
-      if (prior?.extendedProperties?.private?.fennCrmBookingId === id && prior.status !== 'cancelled') return finish(id);
+      if (managementKey ? ready(prior,row) : prior?.extendedProperties?.private?.fennCrmBookingId === id && prior.status !== 'cancelled') return finish(id);
       if (clock() - row.created_at < 120_000 || (prior && prior.status !== 'cancelled')) {
         throw new BookingError(503, 'We’re checking this appointment. Retry the same booking in a moment.');
       }
@@ -212,16 +226,90 @@ export function bookingService(db, google, { demo = false, clock = Date.now } = 
       release.run(id);
       throw new BookingError(409, 'That time has just become busy. Choose another.');
     }
-    await google.insertEvent(row.calendar, {
+    const created = await google.insertEvent(row.calendar, {
+      ...(managementKey ? {conferenceData:{createRequest:{
+        requestId:googleId, conferenceSolutionKey:{type:'hangoutsMeet'}
+      }}} : {}),
       id: googleId, summary: schedule.title,
-      description: ['Booked by ' + row.name, row.notes].filter(Boolean).join('\n\n'),
+      description: ['Booked by ' + row.name, row.notes, managementKey && 'Manage appointment: ' + link(id)].filter(Boolean).join('\n\n'),
       start: { dateTime: new Date(row.starts).toISOString(), timeZone: schedule.timezone },
       end: { dateTime: new Date(row.ends).toISOString(), timeZone: schedule.timezone },
       attendees: [{ email: row.email, displayName: row.name }],
       extendedProperties: { private: { fennCrmBookingId: row.id } },
     });
+    if (managementKey && !ready(created,row)) throw pending();
     return finish(id);
   }
 
-  return { availability, book };
+  const active = new Set();
+  async function manage(input,schedule,connection) {
+    if (typeof input?.token !== 'string') throw new BookingError(403,'Invalid appointment link.');
+    if (active.has(input.token)) throw pending();
+    active.add(input.token);
+    try { return await applyChange(input,schedule,connection); }
+    finally { active.delete(input.token); }
+  }
+
+  async function applyChange(input,schedule,connection) {
+    const parts = /^([a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(String(input.token));
+    const denied = () => new BookingError(403,'This appointment link is invalid or expired.');
+    if (!managementKey || !parts || !timingSafeEqual(Buffer.from(parts[2]),Buffer.from(sign(parts[1])))) throw denied();
+    const id = parts[1], row = get.get(id);
+    if (!row || serviceOf(id)!==(schedule.service||'') || row.state !== 'confirmed' || row.starts <= clock() || demo !== (row.calendar === 'demo')) throw denied();
+    if (input.action === 'view') {
+      const change = hold.get(id);
+      return {...result(row), retry:change ? {action:change.starts===null?'cancel':'move',
+        start:change.starts===null?null:new Date(change.starts).toISOString()} : null};
+    }
+    if (!['cancel','move'].includes(input.action) || input.original !== row.starts) throw new BookingError(409,'Refresh the appointment first.');
+    const move = input.action === 'move';
+    const start = move ? Date.parse(input.start) : null;
+    if (move && !Number.isFinite(start)) throw new BookingError(400,'Choose a new time.');
+    const conflict = () => new BookingError(409,'That time is unavailable or an update is pending.');
+    const change = atomic(db,()=>{
+      const prior = hold.get(id);
+      if (prior) {
+        if (prior.original !== row.starts || prior.starts !== start) throw conflict();
+        return prior;
+      }
+      if (db.prepare("SELECT 1 FROM notification_jobs WHERE booking_id=? AND state='sending'").get(id)) throw conflict();
+      const slot = move ? candidates(localDate(start,schedule.timezone),schedule,clock()).find(x=>x.start===start) : null;
+      if (move && (!schedule.enabled || !slot || held(slot.from,slot.until) || localBlocks(db,slot.from,slot.until).length)) throw conflict();
+      db.prepare('INSERT INTO booking_changes VALUES(?,?,?,?,?,?)').run(id,row.starts,start,slot?.end??null,slot?.from??null,slot?.until??null);
+      return hold.get(id);
+    });
+    const remove = db.prepare('DELETE FROM booking_changes WHERE booking_id=? AND original=? AND starts IS ?');
+    if (!demo) {
+      const key = eventId(id);
+      let event = await google.getEvent(row.calendar,key);
+      if (!event) throw pending();
+      if (matches(event,row)) {
+        if (move) {
+          if (connection?.target !== row.calendar || !ready(event,row)) throw pending();
+          const busy = await google.busy(connection,change.hold_from,change.hold_until);
+          if (busy.some(x=>overlaps(change.hold_from,change.hold_until,x.start,x.end))) {
+            remove.run(id,row.starts,start);
+            throw conflict();
+          }
+        }
+        event = await google.changeEvent(row.calendar,key,event.etag,move ? {
+          start:{dateTime:new Date(start).toISOString(),timeZone:schedule.timezone},
+          end:{dateTime:new Date(change.ends).toISOString(),timeZone:schedule.timezone}
+        } : null);
+      }
+      if (move ? !ready(event,{...row,...change}) : event && event.status !== 'cancelled') throw pending();
+    }
+    return atomic(db,()=>{
+      if (!remove.run(id,row.starts,start).changes) throw conflict();
+      db.prepare("UPDATE notification_jobs SET state='cancelled' WHERE booking_id=? AND state='pending'").run(id);
+      if (move) {
+        db.prepare('UPDATE bookings SET starts=?,ends=?,blocked_from=?,blocked_until=? WHERE id=?')
+          .run(start,change.ends,change.hold_from,change.hold_until,id);
+        enqueueConfirmed(db,get.get(id),clock());
+      } else db.prepare("UPDATE bookings SET state='released' WHERE id=?").run(id);
+      db.prepare('INSERT INTO activity_events VALUES(?,?,?,?)').run(randomUUID(),id,move?'booking-rescheduled':'booking-cancelled',clock());
+      return result(get.get(id));
+    });
+  }
+  return { availability, book, manage };
 }

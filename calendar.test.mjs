@@ -88,3 +88,92 @@ test('retries reconcile a Google event already created after an interrupted requ
   await assert.rejects(service.book(booking,schedule,connection), { status:503 });
   assert.equal((await service.book(booking,schedule,connection)).state,'confirmed');
 });
+
+test('Meet pending blocks confirmation, move survives interrupted response and cancellation clears jobs',async t=>{
+  const db=database(t), input=request(), options={clock:()=>Date.parse(monday+'T07:00:00Z'),managementKey:randomUUID(),origin:'https://example.invalid'};
+  let saved, writes=0, busy=false;
+  const provider={
+    busy:async()=>busy?[{start:Date.parse(at('09:00')),end:Date.parse(at('09:30'))}]:[],
+    insertEvent:async(_,event)=>{
+      assert.equal(event.conferenceData.createRequest.conferenceSolutionKey.type,'hangoutsMeet');
+      return saved={...event,status:'confirmed',etag:'v1'};
+    },
+    getEvent:async()=>saved,
+    changeEvent:async(calendar,id,etag,times)=>{
+      assert.equal(calendar,connection.target);
+      assert.equal(id,saved.id);
+      assert.equal(etag,saved.etag);
+      writes++;
+      if (!times) return saved=null;
+      saved={...saved,...times,etag:'v2'};
+      throw new Error('Network interrupted');
+    }
+  };
+  const service=bookingService(db,provider,options), enabled={...schedule,enabled:true};
+  await assert.rejects(service.book(input,enabled,connection),{status:503});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM notification_jobs').get().n,0);
+  saved.hangoutLink='https://meet.google.com/abc-defg-hij';
+  const result=await service.book(input,enabled,connection);
+  assert.ok(saved.description.includes(result.manage));
+  const token=result.manage.split('#manage=')[1];
+  const move={token,action:'move',original:Date.parse(result.start),start:at('09:00')};
+  await assert.rejects(service.manage({...move,token:token.slice(0,-1)+'x'},enabled,connection),{status:403});
+  busy=true;
+  await assert.rejects(service.manage(move,enabled,connection),{status:409});
+  busy=false;
+  await assert.rejects(service.manage(move,enabled,connection),/Network interrupted/);
+  await assert.rejects(service.book(request('09:00'),enabled,connection),{status:409});
+  const next=bookingService(db,provider,options);
+  assert.deepEqual((await next.manage({token,action:'view'},enabled,connection)).retry,{action:'move',start:move.start});
+  assert.equal((await next.manage(move,enabled,connection)).start,move.start);
+  assert.equal(writes,1);
+  await assert.rejects(next.manage(move,enabled,connection),{status:409});
+  const cancel={token,action:'cancel',original:Date.parse(move.start)};
+  assert.equal((await next.manage(cancel,enabled,connection)).state,'released');
+  assert.equal(writes,2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notification_jobs WHERE state='pending'").get().n,0);
+  await assert.rejects(next.manage(cancel,enabled,connection),{status:403});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('London weekday availability follows both 2027 clock changes',async t=>{
+  const db=database(t);
+  for(const [day,hour] of [['2027-03-26','09'],['2027-03-29','08'],['2027-10-29','08'],['2027-11-01','09']]){
+    const service=bookingService(db,null,{demo:true,clock:()=>Date.parse(day+'T06:00:00Z')});
+    assert.equal((await service.availability(day,schedule))[0].start,day+'T'+hour+':00:00.000Z');
+  }
+});
+
+import {services,serviceBooking} from './booking-profiles.mjs';
+test('seven services require approval and reviewed assignment, rotating staff cannot silently collapse',()=>{
+ const base={...schedule,enabled:true};
+ assert.equal(services.size,7);
+ for(const [key,[title,duration,type]] of services){
+  assert.equal(serviceBooking(key,base,connection,{}).schedule.enabled,false);
+  const p={type,target:'owner',conflicts:['owner'],approved:true,schedule:base};
+  const read=()=>serviceBooking(key,base,connection,{[key]:p});
+  assert.equal(read().schedule.enabled,type==='personal');
+  p.confirmedSingleOrganiser=true;
+  assert.equal(read().schedule.duration,duration);
+  assert.equal(read().schedule.title,title);
+  assert.equal(read().connection.target,'owner');
+  p.conflicts=[];assert.equal(read().schedule.enabled,false);
+ }
+ assert.throws(()=>serviceBooking('unknown',base,connection,{}),{status:404});
+});
+test('appointment types share conflicts, pin duration, and block management through a different service',async t=>{
+ const db=database(t);
+ const clock=()=>Date.parse('2027-03-28T10:00Z');
+ const service=bookingService(db,{}, {demo:true,clock,managementKey:'synthetic',origin:'https://example.invalid'});
+ const byName=k=>serviceBooking(k,schedule,connection,{},true).schedule;
+ const demo=byName('demo'),website=byName('website-consultation');
+ const p=request(),b=await service.book(p,demo,connection);
+ assert.equal(Date.parse(b.end)-Date.parse(b.start),1200000);
+ assert.match(b.manage,/\/book\/demo\?edit/);
+ await assert.rejects(service.book(p,website,connection),{status:409});
+ await assert.rejects(service.book(request(),website,connection),{status:409});
+ const token=b.manage.split('#manage=')[1];
+ await assert.rejects(service.manage({token,action:'view'},website,connection),{status:403});
+ assert.equal((await service.manage({token,action:'view'},demo,connection)).id,b.id);
+});

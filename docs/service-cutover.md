@@ -1,0 +1,45 @@
+# Service handover, 26 December 2026
+
+Hold the switch. This integration combines #18, #20 and #21 on 6576fb6. Review the combined diff once. Do not apply those branches again after accepting their equivalent here. CRM migration is outside this release.
+
+## Before release
+
+1. Confirm GitHub review, required checks and owner sign-off for the exact SHA. Keep existing production processes and jobs running. Record private configuration, DNS, ingress and active sender state. Protect state, signing keys, calendar tokens, site archive and runtime settings separately from Git.
+2. Rehearse in a separate Docker environment with empty or synthetic data, no production credentials and external delivery blocked. Use demo mode for form and calendar fixtures only. Verify role boundaries, host routing and anonymous access through an equivalent proxy. Never expose admin, state or internal APIs.
+3. Marketing mail including contact tests now requires CRM_UNSUBSCRIBE_VERIFIED=1 and the canonical HTTPS CRM_URL. Prove anonymous GET and confirmed POST on /unsubscribe with synthetic tokens, including replay and a changed address. Redact tokens from logs. Arrange verification and a compatible rollout before deploying so existing delivery is preserved. Keep historical unsubscribe handling available independently. A Fenn token cannot validate an old provider link.
+4. Run the approved backup again immediately before a release. Verify the off-host digest, restore to a disposable networkless volume, run integrity and foreign key checks and record the matching image. Use the GitHub release process in release.md and containers.md. Confirm the deployed revision, health checks, inbox availability and existing delivery state after each change.
+
+## Landing sites and intake
+
+Compare /admin/landing-pages against /admin/landing-candidate and /admin/forms. The new text-only pages omit media, tracking, embeds and original scripts. The route count measures render coverage only. Verify wording, offer, links, redirects, search metadata, consent and each final destination against its original. Review the full funnel inventory for unpublished or unassigned pages as well.
+
+| Host under fenn.digital | Mapped | Rendered | Required checks |
+|---|---:|---:|---|
+| seo | 27 | 27 | Practice permission wording and guide fulfilment |
+| freewebsite | 7 | 7 | Hosting instructions, brief and upload decision |
+| meet | 6 | 6 | Demo capacity, website call and feedback routing |
+| leadgen | 5 | 5 | Enquiry handling and availability |
+| bye | 2 | 0 | Preserve old opt-outs and reconcile suppressions |
+
+The 13 root form entries comprise 11 forms and two folders with five more forms. Review all 16 field sets. Seven can be individually enabled after approval. Nine have explicit holds in form-definitions.mjs. Check privacy wording, retention, staff ownership and follow-up for each. CRM_PUBLIC_FORMS takes comma-separated slugs. New submissions appear only in the private response inbox. No contact creation, marketing grants, automatic notification or enrolment. Test a synthetic submission twice and verify one response. Check permissions, limits and deletion policy before collecting real enquiries.
+
+Prove every /forms and /book destination, required booking APIs and static asset anonymously through the public edge first. Review non-admin access rules separately. Record the tested paths in FENN_VERIFIED_TARGETS and one approved hostname at a time in FENN_NATIVE_HOSTS on the landing service. Both use comma-separated lists. The allowlist does not test network reachability. Exercise Host routing before DNS. Verify TLS, status, assets and synthetic end-to-end behaviour. Keep GHL reachable for rollback.
+
+## Appointments
+
+Seven appointment types are in booking-profiles.mjs. Store CRM_BOOKING_PROFILES as a private JSON object keyed by service slug. Each needs approved=true, matching type, target, conflicts including the target and a reviewed schedule with enabled=true. Verify availability, holidays, timezone, buffers, notice, assignment, form and reminder rules per calendar. Four personal calendars need owner mapping. Two rotation calendars and the demo event require actual team or capacity handling unless the owner confirms single-organiser behaviour with confirmedSingleOrganiser=true. Preserve the existing default booking link.
+
+CRM_BOOKING_MANAGEMENT controls signed change links. Protect the management key across restores. Test collisions, Meet creation, reschedule, cancellation and stale reminder removal using a sandbox calendar. Public availability was visible for the existing booking page. No live booking was made. Reconcile three pending email reminders for 6 January before enabling any booking sender. Review SMS separately.
+
+## Delivery ownership
+
+- Follow webcare-cutover.md. CRM_WEBCARE_READER=billing-notices selects the account-checked live reader independently of Stripe writes. Keep the source timer until a controlled handover. Check two service approvals and seed times privately. Test 30-day recurrence. Stop the equivalent source only at the authorised boundary and confirm exactly one future job per eligible subscriber.
+- Stripe returned three active subscriptions. Three further historically active subscriptions were cancelled. Two active renewal dates differed from the stored snapshot. Use fresh Stripe reads. The stored events reviewed were test events. Verify a live provider receipt read-only, signature handling and retry deduplication before relying on the webhook. Keep Stripe failure and expiry messages with Stripe. Resolve duplicate renewal ownership before the first seven-day window on 29 December. Never replay old receipts.
+- Keep CRM_ENABLE_BILLING_CALENDAR and STRIPE_ENABLE_SUBSCRIPTION_WRITES off in production. Review scheduled invoices and future subscription starts with test fixtures, including cancellation and retry. No live charges are required for these checks.
+- Follow workflow-disposition.md. Reconcile the earlier 26 campaign and 25 template entries against current folders, schedules, senders, unsubscribe links and assets before retirement. Keep historical content privately. Do not send test campaigns.
+
+## Recovery and abort criteria
+
+The approved backup completed at 01:19:27 UTC on 26 December. Local and independently retrieved S3 copies matched SHA-256. SQLite integrity returned ok and zero foreign key errors. The isolated restore contained 74 ordinary tables and a trial schema change rolled back. This verifies the database only. Prove a clean-host rebuild including state, secrets and landing archive and check the next scheduled backup separately.
+
+Stop on a missing response, incorrect booking, duplicate job, delivery change, broken opt-out or failed health check. Revert the affected host to the recorded origin and restore the previous approved GitHub image and flags. Reconcile new submissions, suppressions, bookings and provider receipts before restarting a sender. Never blindly replay or overwrite newer state. For database damage, preserve the current volume and obtain recovery approval before restoring a verified snapshot to a new volume. Test it isolated first. Require separate approval to retire GHL.
