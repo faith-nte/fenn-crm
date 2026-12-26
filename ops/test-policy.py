@@ -37,6 +37,36 @@ def start(env):
                 with self.assertRaises(RuntimeError):
                     guard.check_delivery(env, not manual)
 
+    def test_explicit_workflow_policy(self):
+        module = runpy.run_path(str(Path(__file__).with_name('render-launcher.py')))
+        template = "import os\ndef start(env):\n    os.chdir('old')\n    os.execve(NODE,[NODE,'--env-file-if-exists=.env'],env)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            config = data / 'config'
+            config.touch()
+            (data / 'crm.sqlite').touch()
+            args = template, 'old', 'current', config, data
+            upgrade = module['with_workflow_email']
+            with self.assertRaises(ValueError):
+                upgrade(module['render'](*args))
+            staged = upgrade(module['render'](*args, manual_smtp=True))
+            with self.assertRaises(ValueError):
+                upgrade(staged)
+            update = next(n for n in ast.walk(ast.parse(staged)) if isinstance(n, ast.Call)
+                          and getattr(n.func, 'attr', '') == 'update')
+            env = {k.arg: ast.literal_eval(k.value) for k in update.keywords}
+            guard.check_delivery(env, True, True)
+            for key in guard.GATES + ('CRM_AUTOMATION_MAILBOX',):
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    guard.check_delivery({**env, key: '0' if env[key] == '1' else '1'}, True, True)
+            for manual, live in [(True, False), (False, True), (True, 'true')]:
+                with self.assertRaises(RuntimeError):
+                    guard.check_delivery(env, manual, live)
+            settings = dict(ready=True, manualReady=True, verified=True, sender='info@fenn.digital')
+            guard.check_settings(settings, True, True)
+            with self.assertRaises(RuntimeError):
+                guard.check_settings({**settings, 'sender': 'other@example.invalid'}, True, True)
+
     def test_webcare_cannot_send_during_release(self):
         for manual in (False, True):
             env = dict(CRM_SMTP_ENABLED=str(int(manual)), CRM_SMTP_MANUAL=str(int(manual)),
