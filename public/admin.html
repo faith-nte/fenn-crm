@@ -107,6 +107,13 @@
  <section id="marketing-templates" class="marketing-layout" hidden>
   <div class="card marketing-list">
    <div class="section-heading"><h2>Library</h2><button type="button" class="primary" id="template-new">New template</button></div>
+   <details id="source-review"><summary>GHL template review</summary>
+    <p>Import a private review file. Messages stay separate from sending until you review and save each one.</p>
+    <label>Template review file<input id="source-file" type="file" accept=".json"></label>
+    <button type="button" class="outline" id="source-load">Import for review</button>
+    <label>Source templates<select id="source-select"></select></label>
+    <button type="button" class="outline" id="source-open" disabled>Use copy in a new template</button>
+    <p role="status" id="source-status"></p></details>
    <label>Search templates<input id="template-search" type="search" placeholder="Name, subject or message"></label>
    <label>Browse folder<select id="folder-filter"></select></label>
    <div class="mt-tools"><button class="outline" id="folder-new">New folder</button><button class="outline" id="folder-edit" disabled>Manage folder</button></div>

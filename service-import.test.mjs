@@ -12,7 +12,7 @@ import { migrateCrmAutomation } from './crm-automation.mjs';
 import { migratePreferences } from './communication-policy.mjs';
 import { migrateGraphs } from './workflow-graphs.mjs';
 import { migrateContacts } from './contact-management.mjs';
-import { restrictionBatch, importDrafts } from './service-import.mjs';
+import { restrictionBatch, importDrafts, templateInbox } from './service-import.mjs';
 import { studio } from './funnel-studio.mjs';
 import { writeFileSync } from 'node:fs';
 function setup(t) {
@@ -113,4 +113,34 @@ test('funnel drafts survive reopening, protect opt-outs, reject stale writes and
   s.save({ ...saved, title: 'Changed' });
   assert.throws(() => s.save(saved));
   assert.equal(s.list().pages.length, 3);
+});
+test('review inbox isolates source copy and rejects conflicting replacements or campaigns atomically', (t) => {
+  const { db } = setup(t);
+  const before = db.prepare('SELECT count(*) n FROM marketing_templates').get().n;
+  const row = { kind: 'template', folder: 'Root', name: 'Welcome', body: 'Hello {{contact.name}}' };
+  const bundle = { format: 'fenn.template-review.v1', templates: [row] };
+  assert.equal(templateInbox(db, bundle).length, 1);
+  assert.equal(templateInbox(db, bundle).length, 1);
+  for (const change of [{ kind: 'campaign' }, { body: 'Changed' }]) {
+    assert.throws(() =>
+      templateInbox(db, {
+        ...bundle,
+        templates: [
+          { ...row, name: 'Other' },
+          { ...row, ...change },
+        ],
+      }),
+    );
+  }
+  assert.equal(templateInbox(db).length, 1);
+  assert.equal(db.prepare('SELECT count(*) n FROM marketing_templates').get().n, before);
+});
+import { workflowReview } from './published-workflows.mjs';
+test('workflow review excludes the six inactive entries and never enrols a contact', (t) => {
+  const { db } = setup(t),
+    rows = workflowReview(db);
+  assert.equal(rows.length, 56);
+  assert.equal(rows.filter((r) => r.enrolled).length, 1);
+  assert.equal(rows.filter((r) => r.handler).length, 5);
+  assert.equal(db.prepare('SELECT count(*) n FROM workflow_graphs').get().n, 0);
 });

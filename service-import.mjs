@@ -90,7 +90,13 @@ export function importDrafts(db, rows) {
       report.excluded++;
       continue;
     }
-    if (!r.reviewed || !r.sourceId || !r.name) {
+    if (
+      r.reviewed !== true ||
+      typeof r.sourceId !== 'string' ||
+      !r.sourceId.trim() ||
+      typeof r.name !== 'string' ||
+      !r.name.trim()
+    ) {
       report.review++;
       continue;
     }
@@ -117,4 +123,41 @@ export function importDrafts(db, rows) {
     report.created++;
   }
   return report;
+}
+
+// Keep provider copy outside sendable templates until merge fields, links and subjects are reviewed.
+export function templateInbox(db, bundle) {
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS ghl_template_review(folder TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(folder,name))',
+  );
+  if (bundle !== undefined)
+    atomic(db, () => {
+      if (
+        bundle?.format !== 'fenn.template-review.v1' ||
+        !Array.isArray(bundle.templates) ||
+        !bundle.templates.length ||
+        bundle.templates.length > 100
+      )
+        throw Error('Choose a Fenn template review file.');
+      for (const row of bundle.templates) {
+        if (
+          row?.kind !== 'template' ||
+          !['name', 'folder', 'body'].every(
+            (k) =>
+              typeof row[k] === 'string' &&
+              row[k].trim() &&
+              !row[k].includes('\0') &&
+              row[k].length <= (k === 'body' ? 80000 : 160),
+          )
+        )
+          throw Error('Invalid template entry.');
+        const { name, folder, body } = row;
+        const prior = db
+          .prepare('SELECT body FROM ghl_template_review WHERE folder=? AND name=?')
+          .get(folder, name);
+        if (prior && prior.body !== body) throw Error('Source copy changed. Review before replacing.');
+        if (!prior) db.prepare('INSERT INTO ghl_template_review VALUES(?,?,?)').run(folder, name, body);
+      }
+    });
+  return db.prepare('SELECT folder,name,body FROM ghl_template_review ORDER BY folder,name').all();
 }

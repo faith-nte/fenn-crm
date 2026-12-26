@@ -1,3 +1,5 @@
+import {workflowReview} from './published-workflows.mjs';
+import {templateInbox} from './service-import.mjs';
 import {studio} from './funnel-studio.mjs';
 import {assetStore} from './form-assets.mjs';
 import {nativeForms} from './native-forms.mjs';
@@ -227,14 +229,25 @@ const server = createServer(async (request, response) => {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
     }
     if(method==='GET'){
+      if(path==='/admin/funnels/preview'){
+        const html=funnels.preview(url.searchParams.get('key'));
+        return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+      }
       if(path==='/admin/funnels')return staticFile(response,'funnels.html','text/html; charset=utf-8');
       if(path==='/admin/funnels.js')return staticFile(response,'funnels.js','text/javascript; charset=utf-8');
       if(path==='/admin/funnels.css')return staticFile(response,'funnels.css','text/css; charset=utf-8');
+      if(path==='/admin/api/automation/source-review')return json(response,workflowReview(db));
       if(path==='/admin/api/funnels')return json(response,funnels.list());
     }
     if(path==='/admin/api/funnels'&&method==='POST'){
       if(request.headers.origin!==origin)throw new BookingError(403,'Open the editor on this site.');
       return json(response,funnels.save(await input(request,131072)));
+    }
+    if(path==='/admin/api/marketing/source-templates'){
+      if(method==='GET')return json(response,templateInbox(db));
+      if(method!=='POST'||request.headers.origin!==origin)throw new BookingError(403,'Open on this site.');
+      const bundle=await input(request,4194304);
+      try{return json(response,templateInbox(db,bundle))}catch{throw new BookingError(400,'Invalid import or conflicting source template. No changes were made.')}
     }
     if(path==='/smtp/brevo'&&method==='POST'){
       if(demo||!feedbackAuthorised(request.headers.authorization,process.env.CRM_BREVO_FEEDBACK_KEY))

@@ -289,6 +289,15 @@ function App() {
             <div className="canvas">
               <div className="row">
                 <strong>Preview</strong>
+                {fixed && !dirty && (
+                  <a
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={'/admin/funnels/preview?key=' + encodeURIComponent(address(edit))}
+                  >
+                    Open page
+                  </a>
+                )}
                 <button aria-label="Desktop" aria-pressed={!mobile} onClick={() => phone(false)}>
                   <Monitor />
                 </button>

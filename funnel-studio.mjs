@@ -1,3 +1,4 @@
+import { page, escapeHTML as esc } from './native-forms.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { journey } from './funnel-pages.mjs';
@@ -122,5 +123,29 @@ export function studio(db, directory) {
     if (!result.changes) fail('Reload the current draft before saving.', 409);
     return list();
   }
-  return { list, save };
+  function preview(key) {
+    const { pages, targets } = list(),
+      p = pages.find((r) => r.host + r.path === key);
+    if (!p) fail('Unknown page.', 404);
+    const content = p.blocks
+      .map(({ kind, text, target }) => {
+        if (kind === 'heading') return '<h2>' + esc(text) + '</h2>';
+        if (kind === 'text') return '<p>' + esc(text).replaceAll('\n', '<br>') + '</p>';
+        if (!Object.hasOwn(targets, target)) return '<p>Destination unavailable</p>';
+        const href = target.startsWith('/forms/')
+          ? '/admin' + target
+          : target.startsWith('/next/')
+            ? '/admin/funnels/preview?key=' + encodeURIComponent(target.slice(6))
+            : null;
+        return href
+          ? '<a class="cta" href="' + esc(href) + '">' + esc(text) + '</a>'
+          : '<p><b>' + esc(text) + '</b> · ' + esc(target) + ' (preview only)</p>';
+      })
+      .join('');
+    return page(
+      p.title,
+      '<p>Private preview · <a href="/admin/funnels">Back to editor</a></p>' + content,
+    );
+  }
+  return { list, save, preview };
 }

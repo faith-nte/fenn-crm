@@ -44,6 +44,20 @@ try{
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
     page.setDefaultTimeout(5000);
+    await page.goto(origin+'/admin/automation');
+    await page.getByRole('button',{name:'GHL review'}).click();
+    await page.getByText('56 of 56 published workflows').waitFor();
+    await page.getByLabel('Find a source workflow').fill('Webcare Reminder');
+    await page.getByText('1 of 56 published workflows').waitFor();
+    await page.goto(origin+'/admin/marketing');
+    await page.locator('[data-marketing-tab="templates"]').click();
+    await page.locator('#source-review summary').click();
+    await page.locator('#source-load:enabled').waitFor();
+    await page.locator('#source-file').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'fenn.template-review.v1',templates:[{kind:'template',folder:'Root',name:'Sample',body:'Hi {{contact.first_name}}'}]}))});
+    await page.locator('#source-load').click();
+    await page.locator('#source-open').click();
+    assert.equal(await page.locator('#template-body').inputValue(),'Hi {{name}}');
+    assert.equal(await page.locator('#template-subject').inputValue(),'');
     await page.goto(origin+'/admin/funnels');
     await page.getByRole('button',{name:'New page'}).click();
     await page.getByLabel('Page path').fill('/demo-'+width);
@@ -56,6 +70,9 @@ try{
     await page.getByRole('button',{name:new RegExp('New funnel '+width)}).click();
     await page.getByLabel('Mobile',{exact:true}).click();
     assert.equal(await page.getByLabel('text 2').inputValue(),'Request a call');
+    await page.goto(origin+'/admin/funnels/preview?key=seo.fenn.digital/demo-'+width);
+    await page.getByRole('heading',{name:'New funnel '+width}).waitFor();
+    assert.equal(await page.getByRole('link',{name:'Get in touch'}).getAttribute('href'),'/admin/forms/contact');
     await page.goto(origin+"/unsubscribe");
     await page.getByLabel("Email address").fill("optout"+width+"@example.invalid");
     await page.getByRole("button",{name:"Unsubscribe from marketing emails"}).click();
