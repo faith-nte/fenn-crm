@@ -1,3 +1,4 @@
+import {assetStore} from './form-assets.mjs';
 import {nativeForms} from './native-forms.mjs';
 import {services,serviceBooking,bookingAliases} from './booking-profiles.mjs';
 import {catalog} from './landing.mjs';
@@ -200,7 +201,11 @@ function redirect(response, target) { response.writeHead(302, { Location:target 
 const protectedPath = (path) => path === '/admin' || path.startsWith('/admin/');
 const bookingPaths = new Set(['/book', '/book/' + slug, '/widget/bookings/' + slug]);
 
-const formsHandler=nativeForms(db,{origin,demo,enabled:process.env.CRM_PUBLIC_FORMS,limit:maxAttempts});
+const formsHandler=nativeForms(db,{origin,demo,assets:demo?null:assetStore(db,process.env),enabled:process.env.CRM_PUBLIC_FORMS,limit:maxAttempts,
+  bookingReady:name=>{
+    const {schedule,connection}=serviceBooking(name,getSchedule(),getConnection(),profiles);
+    return schedule.enabled&&Boolean(connection)&&google.connected();
+  }});
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control','no-store');
   response.setHeader('X-Content-Type-Options','nosniff');
@@ -212,6 +217,7 @@ const server = createServer(async (request, response) => {
   try {
     if(path==='/unsubscribe')return await unsubscribe(db,url,request,response,maxAttempts);
     if (protectedPath(path) && !await auth(request, response)) return;
+    if(path==='/form-assets.js'&&method==='GET')return staticFile(response,'form-assets.js','text/javascript; charset=utf-8');
     if(path==='/forms.css'&&method==='GET')return staticFile(response,'forms.css','text/css; charset=utf-8');
     if(path==='/admin/forms'||path.startsWith('/admin/forms/')||path.startsWith('/forms/'))return await formsHandler(request,response,url);
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&

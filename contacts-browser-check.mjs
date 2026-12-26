@@ -118,6 +118,12 @@ try{
     await link.click();
     await page.getByText('Synthetic body').waitFor();
     await page.waitForFunction(()=>document.querySelector('.thread-summary')?.textContent==='Synthetic subject');
+    await page.goto(origin+'/forms/website-optin');
+    await page.getByLabel('Phone *').fill('01234567890');
+    await page.getByLabel('Email *').fill('test@example.invalid');
+    await page.locator('select').selectOption({label:'Building a website in 7 days'});
+    await page.getByRole('button',{name:'Submit form'}).click();
+    await page.waitForURL(origin+'/book/website-consultation');
     await page.goto(origin+'/admin/forms');
     await page.getByRole('heading',{name:'Forms and bookings'}).waitFor();
     await page.goto(origin+'/admin/forms/free-website');

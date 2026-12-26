@@ -1,3 +1,4 @@
+import { assetGroups, assetControls } from './form-assets.mjs';
 import { randomUUID } from 'node:crypto';
 import { forms } from './form-definitions.mjs';
 import { BookingError } from './calendar.mjs';
@@ -38,7 +39,18 @@ function fieldsOf(form) {
   });
 }
 
+const messageChoices = [
+  [
+    'serviceMessages',
+    'I agree to receive service messages about requests, orders, appointments and my account.',
+  ],
+  [
+    'marketingMessages',
+    'I agree to receive marketing messages about offers, discounts and new products.',
+  ],
+];
 export function renderForm(form, preview = false) {
+  const slug = [...forms].find(([, v]) => v === form)?.[0];
   const fields = fieldsOf(form)
     .map(({ label, options, type, key, required, max }) => {
       const attrs = 'name="' + key + '" ' + (required ? 'required' : '');
@@ -54,18 +66,32 @@ export function renderForm(form, preview = false) {
       return '<label>' + esc(label) + input + '</label>';
     })
     .join('');
+  const choices = form.messageChoices
+    ? '<fieldset><legend>Optional text messages</legend>' +
+      messageChoices
+        .map(
+          ([name, text]) =>
+            '<label class="message-choice"><input type="checkbox" name="' +
+            name +
+            '" value="yes">' +
+            esc(text) +
+            '</label>',
+        )
+        .join('') +
+      '<p>Frequency varies. Message and data rates may apply. Reply HELP for help or STOP to opt out.</p></fieldset>'
+    : '';
   return page(
     form.title,
     `${preview ? '<p role="status">Private preview · ' + esc(form.hold || 'Responses are disabled here.') + '</p>' : ''}
     <p>Fields marked * are required. Please leave out passwords, payment details and patient information.</p>
     <form method="post"><fieldset ${preview ? 'disabled' : ''}>
-    <input type="hidden" name="id" value="${randomUUID()}">${fields}
+    <input type="hidden" name="id" value="${randomUUID()}">${fields}${choices}${assetControls(slug, preview)}
     <p>Fenn Digital will use your answers to handle this request. You will not be subscribed to marketing.</p>
     <button type="submit">Submit form</button></fieldset></form>`,
   );
 }
 
-export function collectForm(db, slug, params, at = Date.now()) {
+export function collectForm(db, slug, params, at = Date.now(), files = []) {
   const form = forms.get(slug);
   const reject = () => {
     throw new BookingError(400, 'Check the required fields and try again.');
@@ -74,11 +100,13 @@ export function collectForm(db, slug, params, at = Date.now()) {
   if (
     !form ||
     form.hold ||
+    (assetGroups.has(slug) && !files.length) ||
     !/^([0-9a-f]{8})-([0-9a-f]{4})-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id || '')
   )
     reject();
   const fields = fieldsOf(form);
   const allowed = new Set(['id', ...fields.map((f) => f.key)]);
+  if (form.messageChoices) for (const [key] of messageChoices) allowed.add(key);
   for (const k of params.keys()) if (!allowed.has(k) || params.getAll(k).length !== 1) reject();
   const answers = fields.map(({ key, label, type, options, required, max }) => {
     const v = (params.get(key) || '').trim();
@@ -94,8 +122,13 @@ export function collectForm(db, slug, params, at = Date.now()) {
       reject();
     return [label, v];
   });
+  if (form.messageChoices)
+    for (const [key, text] of messageChoices) {
+      if (params.has(key) && params.get(key) !== 'yes') reject();
+      answers.push([text, params.has(key) ? 'Selected · pending review' : 'Not selected']);
+    }
   // An enquiry is never an instruction to send, enrol, change consent or create a contact.
-  const payload = JSON.stringify(answers);
+  const payload = JSON.stringify([...answers, ...files]);
   const added = db
     .prepare('INSERT INTO form_responses VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING')
     .run(id, slug, at, payload).changes;
@@ -109,12 +142,18 @@ export function collectForm(db, slug, params, at = Date.now()) {
   return added;
 }
 
-export function nativeForms(db, { origin, enabled = '', demo = false, limit }) {
+export function nativeForms(
+  db,
+  { origin, enabled = '', demo = false, assets = null, limit, bookingReady = () => false },
+) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS form_responses(id TEXT PRIMARY KEY,form TEXT NOT NULL,created INTEGER NOT NULL,answers TEXT NOT NULL);CREATE INDEX IF NOT EXISTS form_received ON form_responses(created)',
   );
   const published = new Set(enabled.split(',').map((x) => x.trim()));
-  const available = (slug, f) => !f.hold && (demo || published.has(slug));
+  const available = (slug, f) =>
+    !f.hold &&
+    (!assetGroups.has(slug) || !!assets) &&
+    (demo || (published.has(slug) && (!f.booking || bookingReady(f.booking))));
   return async (req, res, url) => {
     const send = (html, code = 200) =>
       res
@@ -186,13 +225,28 @@ export function nativeForms(db, { origin, enabled = '', demo = false, limit }) {
       );
     }
     const preview = path.startsWith('/admin/forms/');
-    const slug = path.slice(preview ? 13 : 7),
+    const issuing = !preview && path.endsWith('/uploads');
+    const slug = (issuing ? path.slice(0, -8) : path).slice(preview ? 13 : 7),
       f = forms.get(slug);
     if (!f || (!preview && !available(slug, f))) throw new BookingError(404, 'Form unavailable.');
-    if (req.method === 'GET') return send(renderForm(f, preview));
+    if (issuing && (!assets || !assetGroups.has(slug) || req.method !== 'POST'))
+      throw new BookingError(404, 'Unavailable.');
+    if (req.method === 'GET') {
+      if (!preview && assetGroups.has(slug))
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self'; connect-src 'self' " +
+            assets.origin +
+            "; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'",
+        );
+      return send(renderForm(f, preview));
+    }
     if (req.method !== 'POST' || preview) throw new BookingError(405, 'Method unavailable.');
     if (req.headers.origin !== origin) throw new BookingError(403, 'Open the form on this site.');
-    if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded')
+    if (
+      req.headers['content-type']?.split(';')[0] !==
+      (issuing ? 'application/json' : 'application/x-www-form-urlencoded')
+    )
       throw new BookingError(415, 'Unsupported format.');
     limit(req);
     let size = 0;
@@ -202,7 +256,36 @@ export function nativeForms(db, { origin, enabled = '', demo = false, limit }) {
       if (size > 32768) throw new BookingError(413, 'Response too long.');
       chunks.push(c);
     }
-    collectForm(db, slug, new URLSearchParams(Buffer.concat(chunks).toString()));
+    const raw = Buffer.concat(chunks).toString();
+    if (issuing) {
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new BookingError(400, 'Invalid request.');
+      }
+      const result = await assets.issue(slug, data?.id, data?.files);
+      return res
+        .writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        .end(JSON.stringify(result));
+    }
+    const params = new URLSearchParams(raw);
+    let files = [];
+    if (assetGroups.has(slug)) {
+      if (params.getAll('ticket').length !== 1 || params.getAll('id').length !== 1)
+        throw new BookingError(400, 'Files required.');
+      files = await assets.verify(slug, params.get('id'), params.get('ticket'));
+      params.delete('ticket');
+    }
+    collectForm(db, slug, params, Date.now(), files);
+    if (f.booking)
+      return res
+        .writeHead(303, {
+          Location: '/book/' + f.booking,
+          'Cache-Control': 'no-store',
+          'Referrer-Policy': 'no-referrer',
+        })
+        .end();
     return send(page('Thank you', '<p>We have received your response.</p>'));
   };
 }

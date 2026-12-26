@@ -1,4 +1,5 @@
 // Public route serving and authenticated, script-free archive previews.
+import {verifiedWidget} from './form-definitions.mjs';
 import {clickPath,reviewLinks,routeClick} from './legacy-clicks.mjs';
 import {approvedHosts,renderJourney,routeReview} from './funnel-pages.mjs';
 import {readFileSync} from 'node:fs';
@@ -9,6 +10,7 @@ import {pathToFileURL} from 'node:url';
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function catalog(directory,env={}){
   const {groups,publicRoutes}=JSON.parse(readFileSync(join(directory,'routes.json'),'utf8'));
+  const widgets=new Set((env.FENN_VERIFIED_TARGETS||"").split(",").filter(Boolean));
   const native=approvedHosts(publicRoutes,env.FENN_NATIVE_HOSTS,env.FENN_VERIFIED_TARGETS);
   const clicks=env.FENN_REVIEWED_CLICKS==='1'
     ?reviewLinks(JSON.parse(readFileSync(join(directory,'reviewed-clicks.json'),'utf8')),publicRoutes)
@@ -60,7 +62,7 @@ export function catalog(directory,env={}){
     if(!host&&!path)return routeReview(publicRoutes);
     return Object.hasOwn(publicRoutes,host)&&Object.hasOwn(publicRoutes[host],path)?renderJourney(host,path,true):null;
   }
-  return {index,preview,publicPage,candidate,native,clicks};
+  return {index,preview,publicPage,candidate,native,clicks,widgets};
 }
 export function landingServer(site){
   return createServer((req,res)=>{
@@ -69,6 +71,11 @@ export function landingServer(site){
     const path=req.url.split('?')[0].replace(/\/+$/,'')||'/';
     if(['localhost','127.0.0.1'].includes(host)&&path==='/health')return res.end('OK');
     try{
+      if(host==='crm.fenn.digital'&&path.startsWith('/widget/form/')){
+        const target=verifiedWidget(path,site.widgets);
+        if(!target)return res.writeHead(404).end('Form unavailable.');
+        return res.writeHead(302,{'Location':'https://work.fenn.digital'+target,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();
+      }
       if(site.clicks&&host==='crm.fenn.digital'&&path===clickPath)return routeClick(site.clicks,req.url,res);
       if(site.native.has(host)){
         res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");

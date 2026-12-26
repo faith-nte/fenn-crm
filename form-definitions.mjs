@@ -16,8 +16,15 @@ export const forms = new Map(
     },
     'hosting-setup': {
       title: 'Bluehost hosting setup',
-      fields: ['Email *', ['Have you completed both steps?', 'Yes', 'No']],
-      hold: 'Confirm the two setup instructions and follow-up',
+      fields: [
+        'Email *',
+        [
+          'Have you completed both steps?',
+          'Yes, I’ve completed the setup',
+          'No, I still need to do this',
+        ],
+      ],
+      hold: '',
     },
     calendar: {
       title: 'Calendar form',
@@ -90,7 +97,7 @@ export const forms = new Map(
         'Contact — Social media profile links',
         'Contact — Any other content or requirements?',
       ],
-      hold: 'File upload handling requires review',
+      hold: '',
     },
     freedom: {
       title: 'Freedom',
@@ -121,7 +128,7 @@ export const forms = new Map(
         'Contact — Any other content to include:',
         ['Would you like a contact form?', 'Yes', 'No'],
       ],
-      hold: 'File upload handling requires review',
+      hold: '',
     },
     'seo-feedback': {
       title: 'Local 3 Pack client feedback',
@@ -168,22 +175,65 @@ export const forms = new Map(
     'seo-guide': {
       title: 'Local SEO lead magnet',
       fields: ['First name', 'Email *', 'Phone *', 'Business name *', 'City *'],
-      hold: 'Confirm guide delivery',
+      booking: 'local-seo',
+      hold: '',
     },
     'practice-seo': {
       title: 'Practice SEO pre-qualification',
       fields: ['First name *', 'Last name', 'Phone *', 'Email *', 'Company name', 'Website URL'],
-      hold: 'Review original channel permission wording',
+      messageChoices: true,
+      hold: 'Verify conditional qualification and follow-up rules',
     },
     'real-estate-seo': {
       title: 'Real estate SEO pre-qualification',
       fields: ['First name *', 'Last name', 'Phone *', 'Email *', 'Company name', 'Website URL'],
-      hold: 'Review original channel permission wording',
+      messageChoices: true,
+      hold: 'Verify conditional qualification and follow-up rules',
     },
     'website-optin': {
       title: 'Website opt-in',
-      fields: ['First name', 'Phone *', 'Email *'],
-      hold: 'Verify the remaining selection and opt-in wording',
+      fields: [
+        'First name',
+        'Phone *',
+        'Email *',
+        [
+          'I need help with…',
+          'Becoming the category leader in 4 months',
+          'Building a website in 7 days',
+          'Managing my website for £50/month',
+        ],
+      ],
+      booking: 'website-consultation',
+      hold: '',
     },
   }),
 );
+
+// Public widget paths only. Never include a contact ID or pre-filled answer.
+export const widgetForms = new Map([
+  ['6Bp1kjPoX8qC993Wz6qL', 'hosting-setup'],
+  ['Erc0kTWMhOrMrrZf2GEX', 'calendar'],
+  ['wIM5zvHoPgTIpew8IG0m', 'client-feedback'],
+  ['1qi60wIXt5l529KCGzns', 'contact'],
+  ['eckr4qZdSYf6VqGC1El2', 'extend-seo'],
+  ['0VKXQD0HLCrtkX76gjal', 'clinic-automation'],
+  ['bPFxPD8W2Yse021mhmBN', 'free-website'],
+  ['EjTf7wW1L06zLuqHkFiN', 'strategy'],
+  ['teFifQje5j00NtMldqUL', 'freedom'],
+  ['cm6KopSlxaDixUmk8qk7', 'seo-feedback'],
+  ['UfG6TAACYzQxTNly1tQ3', 'mortgage-crm'],
+  ['79x3os63mfeBq4XZnR6s', 'seo-intake'],
+  ['pgKUGwoMJccGxt11jOf4', 'seo-guide'],
+  ['yGrqxYgdMSXN6MoOd8T2', 'practice-seo'],
+  ['jG9T9ZGoBIFwB2gScgIP', 'real-estate-seo'],
+  ['kyPxaNKBLcXiuYPH27eM', 'website-optin'],
+]);
+
+export function verifiedWidget(path, targets) {
+  const key = /^\/widget\/form\/([A-Za-z0-9]{20})$/.exec(path)?.[1];
+  const slug = widgetForms.get(key),
+    form = forms.get(slug);
+  if (!form || form.hold || !targets.has('/forms/' + slug)) return null;
+  if (form.booking && !targets.has('/book/' + form.booking)) return null;
+  return '/forms/' + slug;
+}
