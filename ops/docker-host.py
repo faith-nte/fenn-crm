@@ -79,11 +79,20 @@ def write_pid():
     raise RuntimeError('Container did not start')
 
 
+def prepare(path):
+    # The site launcher accepts no arguments in service mode.
+    previous = sys.argv
+    try:
+        sys.argv = [str(path)]
+        exec(render(path.read_text()),dict(__name__='__main__',__file__=str(path),save_settings=save_settings))
+    finally:
+        sys.argv = previous
+
+
 if __name__=='__main__':
     mode, = sys.argv[1:]
     if mode=='prepare' and os.getuid()==1000:
-        path = Path('/opt/fenn-release/launch.py')
-        exec(render(path.read_text()),dict(__name__='__main__',__file__=str(path),save_settings=save_settings))
+        prepare(Path('/opt/fenn-release/launch.py'))
     elif mode in ('fenn-crm','fenn-landing') and os.getuid()==0:
         start(mode)
     elif mode=='pid' and os.getuid()==0:

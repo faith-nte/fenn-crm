@@ -67,6 +67,25 @@ def start(env):
             with self.assertRaises(RuntimeError):
                 guard.check_settings({**settings, 'sender': 'other@example.invalid'}, True, True)
 
+    def test_container_handoff_preserves_site_launcher_arguments(self):
+        import sys
+        from unittest.mock import patch
+        prepare = runpy.run_path(str(Path(__file__).with_name('docker-host.py')))['prepare']
+        source = """import os, sys
+if __name__ == '__main__':
+    if sys.argv[1:]: sys.exit(2)
+    env = {'synthetic': 'true'}
+    os.execve(NODE, [NODE, 'server.mjs'], env)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'launch.py'
+            path.write_text(source)
+            received = []
+            with patch.dict(prepare.__globals__, save_settings=received.append), patch.object(sys, 'argv', ['adapter', 'prepare']):
+                prepare(path)
+                self.assertEqual(sys.argv,['adapter', 'prepare'])
+                self.assertEqual(received,[{'synthetic':'true'}])
+
     def test_webcare_cannot_send_during_release(self):
         for manual in (False, True):
             env = dict(CRM_SMTP_ENABLED=str(int(manual)), CRM_SMTP_MANUAL=str(int(manual)),
