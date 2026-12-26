@@ -36,7 +36,32 @@ CRM_BOOKING_MANAGEMENT controls signed change links. Protect the management key 
 - Follow webcare-cutover.md. CRM_WEBCARE_READER=billing-notices selects the account-checked live reader independently of Stripe writes. Keep the source timer until a controlled handover. Check two service approvals and seed times privately. Test 30-day recurrence. Stop the equivalent source only at the authorised boundary and confirm exactly one future job per eligible subscriber.
 - Stripe returned three active subscriptions. Three further historically active subscriptions were cancelled. Two active renewal dates differed from the stored snapshot. Use fresh Stripe reads. The stored events reviewed were test events. Verify a live provider receipt read-only, signature handling and retry deduplication before relying on the webhook. Keep Stripe failure and expiry messages with Stripe. Resolve duplicate renewal ownership before the first seven-day window on 29 December. Never replay old receipts.
 - Keep CRM_ENABLE_BILLING_CALENDAR and STRIPE_ENABLE_SUBSCRIPTION_WRITES off in production. Review scheduled invoices and future subscription starts with test fixtures, including cancellation and retry. No live charges are required for these checks.
-- Follow workflow-disposition.md. Reconcile the earlier 26 campaign and 25 template entries against current folders, schedules, senders, unsubscribe links and assets before retirement. Keep historical content privately. Do not send test campaigns.
+- Follow workflow-disposition.md. Check the content dependencies below before retirement. Keep historical content privately. Do not send test campaigns.
+
+## Email inventory
+
+Both root pages and all seven folders were checked on 26 December. The 26 campaign entries include three folders. The 25 template entries include four folders. Each table excludes folder rows.
+
+| Campaign location | Sent | Draft | Failed | Total |
+|---|---:|---:|---:|---:|
+| Root | 17 | 4 | 2 | 23 |
+| Local SEO Onboarding | 1 | 1 | 1 | 3 |
+| Marketing emails | 4 | 1 | 0 | 5 |
+| Website consultation | 0 | 6 | 0 | 6 |
+| All | 22 | 12 | 3 | 37 |
+
+No pending campaign appeared in these listings. All three failures involved resends to unopened recipients. Preserve reports and failure reasons without retries. Archive sent versions and keep drafts private until reviewed. Check sequences and workflow-based mail separately.
+
+| Template location | Design | Code | Plain text | Total |
+|---|---:|---:|---:|---:|
+| Root | 13 | 7 | 1 | 21 |
+| Free website | 3 | 0 | 0 | 3 |
+| Local SEO Journey | 0 | 0 | 10 | 10 |
+| Affiliates | 1 | 0 | 0 | 1 |
+| Website onboarding | 1 | 0 | 0 | 1 |
+| All | 18 | 7 | 11 | 36 |
+
+This is listing coverage only. A provider editor returned 404 during navigation. Validate access to each retained body separately. Cross-reference IDs from workflows and queued jobs, inspect merge fields and links, replace provider-only assets, check unsubscribe behaviour and render offline. Review billing defaults against Stripe before selecting any template. No content import or delivery was performed.
 
 ## Recovery and abort criteria
 
