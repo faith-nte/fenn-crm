@@ -20,15 +20,15 @@ export const bookingAliases = new Map([
   ['lead-gen-demo-29b516cc-5963-42e7-a170-607842d9d791-b6c0d4c3-8891-4165-8155-f9379bf9e8fa', 'demo'],
 ]);
 
-// Blank provider date ranges require an explicit local horizon.
-const buffered = { interval: 30, notice: 0, before: 15, after: 15 };
+// The owner selected 30 days for the three blank source windows.
+const buffered = { interval: 30, horizon: 30, notice: 0, before: 15, after: 15 };
 const limited = { ...buffered, notice: 60, horizon: 60, dailyLimit: 5 };
 export const sourceRules = new Map([
   ['clinician-website-fit-call', buffered],
   ['mortgage-broker-crm', buffered],
   ['website-consultation', limited],
   ['never-miss-a-call', limited],
-  ['local-seo', { interval: 60, notice: 1440, before: 0, after: 0 }],
+  ['local-seo', { interval: 60, horizon: 30, notice: 1440, before: 0, after: 0 }],
   ['local-seo-review', { interval: 30, notice: 4320, before: 0, after: 0, horizon: 6 }],
   ['demo', { interval: 30, notice: 1440, before: 0, after: 10, horizon: 30 }],
 ]);
@@ -47,7 +47,6 @@ function sourceSchedule(name, p) {
       days,
       start,
       end,
-      horizon: p.schedule?.horizon,
       ...sourceRules.get(name),
       enabled: p.schedule?.enabled === true,
     },

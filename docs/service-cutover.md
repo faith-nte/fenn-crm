@@ -60,7 +60,7 @@ Set useSourceRules on each reviewed profile only after confirming the source sch
 | Demo Call | 30 | 1 day | 30 | 0 / 10 | Blank |
 | Local SEO | 60 | 1 day | Blank | 0 / 0 | Blank |
 
-The daily cap includes pending local reservations and in-flight moves. Check historical bookings outside Fenn separately. Blank notice is provisionally zero, and blank buffers are zero. Validate time boundaries and date range semantics against GHL.
+On 26 December the owner chose 30 days for all three blank date windows. The other four windows remain as recorded. The daily cap includes pending local reservations and in-flight moves. Check historical bookings outside Fenn separately. Blank notice is provisionally zero, and blank buffers are zero. Validate time boundaries and date range semantics against GHL.
 
 CRM_BOOKING_MANAGEMENT controls signed change links. Protect the management key across restores. Test collisions, Meet creation, reschedule, cancellation and stale reminder removal using a sandbox calendar. Public availability was visible for the existing booking page. No live booking was made. Reconcile three pending email reminders for 6 January before enabling any booking sender. Review SMS separately.
 

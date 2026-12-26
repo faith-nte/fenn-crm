@@ -222,14 +222,16 @@ test('source calendar rules, five-booking cap, retries and cancellation',async t
  assert.deepEqual(await api.availability(day,plan,null),[]);
 });
 
-test('each reviewed profile has a source rule and blank horizons require a decision',()=>{
+test('calendar windows preserve source limits and use the approved 30 days for blanks',()=>{
  for(const [name,[,duration,type]] of services){
    const p={approved:true,type,useSourceRules:true,confirmedSingleOrganiser:true,target:'one',conflicts:['one'],schedule:{enabled:true}};
    const read=()=>serviceBooking(name,{...schedule,enabled:true},null,{[name]:p}).schedule;
-   if(['clinician-website-fit-call','mortgage-broker-crm','local-seo'].includes(name))assert.throws(read,{status:400});
+   const expected=({'website-consultation':60,'never-miss-a-call':60,'local-seo-review':6})[name]??30;
+   assert.equal(read().horizon,expected);
    p.schedule.horizon=45;
    const plan=read();
    assert.equal(plan.duration,duration);
+   assert.equal(bookingDays(plan,Date.parse('2027-03-23T12:00Z')).length,expected);
    assert.equal(plan.interval,name==='local-seo'?60:30);
    assert.equal(plan.timezone,'Europe/London');
    if(name==='demo'){assert.equal(plan.after,10);assert.deepEqual(plan.days,[1,2,3,4])}
