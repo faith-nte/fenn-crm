@@ -9,7 +9,14 @@ export function mountPreferences(root,api,id,p){
  if(!p)return;
  const controls={},box=node('section',undefined,'wf-preferences');box.append(node('h3','Communication preferences'));
  for(const [key,title] of [['global','All communications'],['email','Email'],['sms','SMS']]){const c=input('','checkbox');c.checked=p[key];controls[key]=c;box.append(field('Do not disturb · '+title,c))}
- if(p.legacyGlobal||p.legacyEmail||p.legacySms)box.append(node('p','Imported suppression remains effective even if these controls are cleared.','muted'));
+ if(p.providerBlock)box.append(node('p','Email blocked by a provider complaint or permanent delivery failure.','wf-inherited'));
+ const inherited=[p.legacyGlobal&&'All communications',p.legacyEmail&&'Email',p.legacySms&&'SMS'].filter(Boolean);
+ if(inherited.length){
+   const note=node('aside',undefined,'wf-inherited');
+   note.append(node('strong','Imported restrictions'),node('p',inherited.join(' · ')),
+     node('small','These restrictions stay active when you clear the boxes above.'));
+   box.append(note);
+ }
  const result=node('p');box.append(btn('Save preferences',async()=>{try{const next=await api('contact-preferences',{id,...Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.checked]))});mountPreferences(root,api,id,next)}catch(e){result.textContent=e.message}},'primary'),result);root.replaceChildren(box);
 }
 export async function mountGraphWorkspace(root,api){

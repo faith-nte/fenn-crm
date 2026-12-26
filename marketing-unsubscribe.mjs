@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { atomic } from './store.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -122,4 +122,51 @@ export async function unsubscribe(db, url, req, res, limit = () => {}) {
   } else if (form.get('List-Unsubscribe') !== 'One-Click' || !withdraw(db, token))
     return page(400, invalid);
   return page(200, '<p>You have unsubscribed from marketing emails.</p>');
+}
+
+// Trusted provider feedback only. Never let an anonymous form disable
+// transactional delivery. Do not persist raw addresses or provider payloads.
+export function applyFeedback(db, input, now = Date.now()) {
+  const events = Array.isArray(input) ? input : [input];
+  if (!events.length || events.length > 500) return false;
+  const rows = [];
+  for (const event of events) {
+    const email = typeof event?.email === 'string' ? event.email.trim().toLowerCase() : '';
+    if (
+      !['spam', 'hard_bounce', 'unsubscribed', 'soft_bounce'].includes(event?.event) ||
+      !email ||
+      email.length > 254 ||
+      !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email) ||
+      typeof event['message-id'] !== 'string' ||
+      !event['message-id'].trim() ||
+      event['message-id'].length > 998
+    )
+      return false;
+    if (event.event === 'soft_bounce') continue;
+    const address = hash(email);
+    rows.push([
+      hash(JSON.stringify([event.event, address, event['message-id']])),
+      address,
+      event.event,
+      now,
+    ]);
+  }
+  return atomic(db, () => {
+    const insert = db.prepare(
+      'INSERT OR IGNORE INTO email_feedback(event_key,address_hash,reason,received) VALUES(?,?,?,?)',
+    );
+    for (const row of rows) if (insert.run(...row).changes) suppress(db, row[1], now);
+    return true;
+  });
+}
+
+export function feedbackAuthorised(header, secret) {
+  if (
+    typeof secret !== 'string' ||
+    secret.length < 32 ||
+    /\s/.test(secret) ||
+    typeof header !== 'string'
+  )
+    return false;
+  return timingSafeEqual(Buffer.from(hash(header), 'hex'), Buffer.from(hash('Bearer ' + secret), 'hex'));
 }

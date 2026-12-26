@@ -231,3 +231,32 @@ test('link cannot withdraw permission from a replacement address or handle ambig
  assert.equal(db.prepare('select permitted from marketing_permissions').get().permitted,1);
  assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,1);
 });
+
+import {applyFeedback,feedbackAuthorised} from './marketing-unsubscribe.mjs';
+import {communicationAllowed} from './communication-policy.mjs';
+test('provider authentication, permanent bounces, spam and opt-outs are scoped and idempotent',t=>{
+ const {db,calls}=fixture(t);
+ const key=randomBytes(32).toString('hex');
+ assert.ok(feedbackAuthorised('Bearer '+key,key));
+ for(const h of [undefined,'Bearer nope','Basic '+key])assert.equal(feedbackAuthorised(h,key),false);
+ assert.equal(feedbackAuthorised('Bearer short','short'),false);
+ const event={event:'hard_bounce',email:'PERSON@example.invalid','message-id':'synthetic-id'};
+ db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'yes')");
+ assert.equal(applyFeedback(db,[event,{}]),false);
+ assert.equal(applyFeedback(db,{...event,event:'soft_bounce'}),true);
+ assert.ok(communicationAllowed(db,'person','email','marketing'));
+ assert.equal(applyFeedback(db,{...event,event:'unsubscribed'}),true);
+ assert.equal(communicationAllowed(db,'person','email','marketing'),false);
+ assert.ok(communicationAllowed(db,'person','email'));
+ assert.equal(applyFeedback(db,[event,event]),true);
+ assert.equal(communicationAllowed(db,'person','email'),false);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM email_feedback').get().n,2);
+ assert.ok(communicationAllowed(db,'owner','email'));
+ db.exec("UPDATE contacts SET email='another@example.invalid' WHERE id='person';UPDATE contacts SET email='person@example.invalid' WHERE id='owner'");
+ assert.ok(communicationAllowed(db,'person','email'));
+ assert.equal(communicationAllowed(db,'owner','email'),false);
+ assert.ok(applyFeedback(db,{...event,event:'spam',email:'another@example.invalid'}));
+ assert.equal(communicationAllowed(db,'person','email'),false);
+ assert.equal(calls.length,0);
+ assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM email_feedback').all()),/example.invalid|synthetic-id/);
+});

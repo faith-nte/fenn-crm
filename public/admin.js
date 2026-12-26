@@ -540,7 +540,7 @@ async function loadProfileContext(contact) {
  const d=await api('contacts/'+encodeURIComponent(contact.id));
  history.textContent=(Number.isFinite(d.conversations)?d.conversations:'Unknown')+' conversations';
  activity.textContent=(Array.isArray(d.notes)?d.notes.length:0)+' notes · '+(Array.isArray(d.tasks)?d.tasks.length:0)+' tasks';
- if(d.dnd||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
+ if(d.dnd||d.preferences.providerBlock||d.preferences.global||d.preferences.legacyGlobal||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
  tags.replaceChildren();
  if(!d.tags.length)tags.textContent='No tags';
  for(const t of d.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}

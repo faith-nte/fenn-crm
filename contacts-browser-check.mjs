@@ -12,7 +12,7 @@ import {openStore} from './store.mjs';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const directory=mkdtempSync(join(tmpdir(),'fenn-contact-browser-'));
 const db=openStore(directory);
-db.exec(`INSERT INTO contacts VALUES('fixture',NULL,'Existing','fixture@example.invalid','','[]',NULL);
+db.exec(`INSERT INTO contacts VALUES('fixture',NULL,'Existing','fixture@example.invalid','','[]','{"observedRestrictions":{"textMessages":true}}');
   INSERT INTO conversations VALUES('thread','fixture');
   INSERT INTO conversation_messages VALUES('msg','thread',123456789,'TYPE_EMAIL','inbound','received','Synthetic subject','Synthetic body','text/plain','[]');`);
 db.close();
@@ -106,6 +106,8 @@ try{
     await click('Save Smart List');
     await page.getByText('1–2 of 2',{exact:true}).waitFor();
     await click('Existing');
+    await form.getByText('Imported restrictions',{exact:true}).waitFor();
+    assert.equal(await form.locator('.wf-inherited p').textContent(),'SMS');
     await form.getByLabel('Do not disturb · Email').check();
     await click('Save preferences');
     await form.getByText('Preferences saved.').waitFor();

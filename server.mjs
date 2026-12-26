@@ -4,7 +4,7 @@ import {catalog} from './landing.mjs';
 import {billingCalendar} from './billing-calendar.mjs';
 import {webcare,webcareReader} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
-import {unsubscribe} from './marketing-unsubscribe.mjs';
+import {unsubscribe,feedbackAuthorised,applyFeedback} from './marketing-unsubscribe.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
 import {markConversationRead} from './conversations.mjs';
 import {statistics} from './marketing-stats.mjs';
@@ -217,6 +217,12 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
+    }
+    if(path==='/smtp/brevo'&&method==='POST'){
+      if(demo||!feedbackAuthorised(request.headers.authorization,process.env.CRM_BREVO_FEEDBACK_KEY))
+        throw new BookingError(403,'Event rejected.');
+      if(!applyFeedback(db,await input(request,262144)))throw new BookingError(400,'Invalid feedback.');
+      return json(response,{ok:true});
     }
     if(path==='/smtp/postmark'&&method==='POST'){
       try{postmarkEvent(db,request.headers.authorization,await input(request,262144))}

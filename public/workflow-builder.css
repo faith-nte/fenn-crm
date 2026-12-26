@@ -10,3 +10,5 @@
 .wf-preferences label {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .wf-preferences input[type=checkbox] {width:auto}
 #legacy-automation>summary {cursor:pointer;font-weight:600;margin-bottom:16px}
+.wf-inherited {border-inline-start:3px solid var(--blue);padding:10px 14px;background:var(--wash);margin:12px 0}
+.wf-inherited p {margin:4px 0}
