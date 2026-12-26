@@ -341,7 +341,7 @@ function Config({
                   change({ templateId, templateVersion: undefined })
                 }
               />
-              <p>Delivery requires consent checks and owner approval.</p>
+              <p>Published workflows send automatically after consent checks. Test emails require confirmation.</p>
             </>
           )}
           {["add_tag", "remove_tag", "condition", "update_contact"].includes(
