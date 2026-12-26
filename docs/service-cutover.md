@@ -19,15 +19,26 @@ Compare /admin/landing-pages against /admin/landing-candidate and /admin/forms. 
 | freewebsite | 7 | 7 | Hosting instructions, brief and upload decision |
 | meet | 6 | 6 | Demo capacity, website call and feedback routing |
 | leadgen | 5 | 5 | Enquiry handling and availability |
-| bye | 2 | 0 | Preserve old opt-outs and reconcile suppressions |
+| bye | 2 | 2 | Redirect candidates only. Verify source tracking domains and historical suppressions |
 
 The 13 root form entries comprise 11 forms and two folders with five more forms. Review all 16 field sets. Seven can be individually enabled after approval. Nine have explicit holds in form-definitions.mjs. Check privacy wording, retention, staff ownership and follow-up for each. CRM_PUBLIC_FORMS takes comma-separated slugs. New submissions appear only in the private response inbox. No contact creation, marketing grants, automatic notification or enrolment. Test a synthetic submission twice and verify one response. Check permissions, limits and deletion policy before collecting real enquiries.
 
 Prove every /forms and /book destination, required booking APIs and static asset anonymously through the public edge first. Review non-admin access rules separately. Record the tested paths in FENN_VERIFIED_TARGETS and one approved hostname at a time in FENN_NATIVE_HOSTS on the landing service. Both use comma-separated lists. The allowlist does not test network reachability. Exercise Host routing before DNS. Verify TLS, status, assets and synthetic end-to-end behaviour. Keep GHL reachable for rollback.
 
+### Unsubscribe handover
+
+On 26 December the live GHL workflow showed seven past enrolments and none queued. The trigger is the Unsubscribe tracking link. Its action enables outbound DND for email. Both public paths displayed a confirmation without identifying anyone. The new production route returned page not found before deployment. Keep the tracking service active until the actual links in previously delivered messages have been inventoried and traced. Do not click a real subscriber token as a test.
+
+1. Check the live provider suppression list, complaints, hard bounces and email DND before retiring any source. Preserve stronger restrictions. Check every tracked hostname, including intermediate redirectors. A link on a provider-owned hostname may require that service to remain available.
+2. Verify GET and POST anonymously through the edge on an isolated instance with a synthetic database. GET must not write. Check both one-click encodings, stale addresses, duplicate contacts, repeat clicks, unrecognised tokens, DND and post-restart delivery refusal. Exclude token query strings, addresses and POST bodies from logs.
+3. A native marketing link uses an opaque token. An old landing URL has no trustworthy address. The two enabled landing routes redirect to the canonical /unsubscribe without forwarding query details. Include /unsubscribe in FENN_VERIFIED_TARGETS only after the complete flow passes. Anonymous address entry records marketing suppression with a uniform response. It never grants permission or removes existing DND. It does not grant an anonymous visitor power to disable transactional mail. Retain GHL for the original email-wide restriction until equivalent verified processing is available.
+4. Prove consent restrictions survive rollback and verify provider-side feedback independently. Never turn off the only working endpoint for previously issued links.
+
 ## Appointments
 
 Seven appointment types are in booking-profiles.mjs. Store CRM_BOOKING_PROFILES as a private JSON object keyed by service slug. Each needs approved=true, matching type, target, conflicts including the target and a reviewed schedule with enabled=true. Verify availability, holidays, timezone, buffers, notice, assignment, form and reminder rules per calendar. Four personal calendars need owner mapping. Two rotation calendars and the demo event require actual team or capacity handling unless the owner confirms single-organiser behaviour with confirmedSingleOrganiser=true. Preserve the existing default booking link.
+
+The Local SEO calendar exposes the 5-mile-takeover alias and one assigned organiser. Its Work Hours schedule uses Europe/London, Wednesday and Thursday 06:00–23:00 and Sunday 14:00–18:00. Verify buffers, booking rules and date exceptions before enabling. Profile weekly maps each enabled weekday (Sunday 0) to an array of start and end pairs in HH:MM. The exceptions object maps ISO dates to replacement arrays. An empty array closes a day. Test the public alias and the canonical route.
 
 CRM_BOOKING_MANAGEMENT controls signed change links. Protect the management key across restores. Test collisions, Meet creation, reschedule, cancellation and stale reminder removal using a sandbox calendar. Public availability was visible for the existing booking page. No live booking was made. Reconcile three pending email reminders for 6 January before enabling any booking sender. Review SMS separately.
 

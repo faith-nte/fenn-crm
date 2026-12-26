@@ -128,6 +128,7 @@ export function journey(host, path) {
       break;
     // HighLevel unsubscribe links do not carry Fenn tokens. Never fake success.
     case 'bye.fenn.digital':
+      if(path==='/'||path==='/unsubscribe')return ['Email preferences','Use the form to stop marketing emails from Fenn Digital.',['/unsubscribe','Open email preferences']];
       return null;
   }
   return null;

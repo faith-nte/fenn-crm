@@ -44,6 +44,10 @@ try{
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
     page.setDefaultTimeout(5000);
+    await page.goto(origin+"/unsubscribe");
+    await page.getByLabel("Email address").fill("optout"+width+"@example.invalid");
+    await page.getByRole("button",{name:"Unsubscribe from marketing emails"}).click();
+    await page.getByText("You have unsubscribed from marketing emails.").waitFor();
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('dialog',d=>d.accept(d.message().includes('RESTORE')?'RESTORE':'ARCHIVE'));

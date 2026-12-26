@@ -83,12 +83,35 @@ export function scheduleFromInput(input, current) {
   return { ...current, ...times, title, timezone, start: input.start, end: input.end, days: [...new Set(input.days)], enabled: input.enabled === true };
 }
 
+// Service overrides use local wall times. Reject incomplete maps so no day
+// silently inherits wider opening hours. Date-specific closures win.
+export function serviceHours(schedule,weekly,exceptions={}){
+  function validate(value){
+    if(!Array.isArray(value))throw new BookingError(400,'Invalid calendar windows.');
+    let previous=-1;
+    return value.map(window=>{
+      const start=clockMins(window?.start),end=clockMins(window?.end);
+      if(start<previous||end-start<schedule.duration)throw new BookingError(400,'Invalid calendar windows.');
+      previous=end;
+      return {start:window.start,end:window.end};
+    });
+  }
+  if(weekly===undefined)weekly=Object.fromEntries(schedule.days.map(day=>[day,[{start:schedule.start,end:schedule.end}]]));
+  const plain=o=>o&&typeof o==='object'&&!Array.isArray(o);
+  if(!plain(weekly)||!plain(exceptions)||Object.keys(weekly).some(k=>!schedule.days.includes(Number(k))||!/^[0-6]$/.test(k)))throw new BookingError(400,'Invalid calendar days.');
+  const windows=Object.fromEntries(schedule.days.map(d=>[d,validate(weekly[d])]));
+  const dates=Object.fromEntries(Object.entries(exceptions).map(([d,v])=>{dayStart(d);return [d,validate(v)]}));
+  return {...schedule,windows,dates};
+}
+
 function candidates(day, schedule, now) {
   const date = dayStart(day);
   const today = localDate(now, schedule.timezone);
-  if (day < today || day > offsetDay(today, schedule.horizon - 1) || !schedule.days.includes(new Date(date).getUTCDay())) return [];
+  if (day < today || day > offsetDay(today, schedule.horizon - 1)) return [];
   const output = [];
-  for (let mins = clockMins(schedule.start); mins + schedule.duration <= clockMins(schedule.end); mins += schedule.interval) {
+  const weekday=new Date(date).getUTCDay();
+  const windows=schedule.dates?.[day]??schedule.windows?.[weekday]??(schedule.days.includes(weekday)?[schedule]:[]);
+  for (const window of windows) for (let mins = clockMins(window.start); mins + schedule.duration <= clockMins(window.end); mins += schedule.interval) {
     const start = atLocalTime(day, mins, schedule.timezone);
     const end = atLocalTime(day, mins + schedule.duration, schedule.timezone);
     if (start === null || end !== start + schedule.duration * minute || start <= now || start < now + schedule.notice * minute) continue;

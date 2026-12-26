@@ -181,3 +181,53 @@ test('marketing unsubscribe is scanner safe, durable and address scoped',async t
   await smtp.send({...message,requestId:'service'});
   assert.ok(!calls.at(-1).headers['List-Unsubscribe']);
 });
+
+test('older links require explicit entry, preserve DND and avoid disclosing membership',async t=>{
+ const {db,calls}=fixture(t);
+ db.exec("INSERT INTO contacts VALUES('second','PERSON@example.invalid',null,'');INSERT INTO marketing_permissions VALUES('person',1,1,'yes'),('second',1,1,'yes'),('owner',1,1,'yes')");
+ setPreferences(db,'person',{email:true,sms:true,global:false});
+ const url=new URL('https://crm.example.com/unsubscribe');
+ const run=async(method,body='',origin=url.origin,link=url)=>{
+   const req=Object.assign(Readable.from([Buffer.from(body)]),{method,headers:{origin,'content-type':'application/x-www-form-urlencoded'}});
+   let status,html;
+   await unsubscribe(db,link,req,{writeHead(n){status=n},end(v){html=v}});
+   return {status,html};
+ };
+ const body='address=Person%40example.invalid';
+ assert.match((await run('GET','',url.origin,new URL(url+'?email=ignored'))).html,/Email address/);
+ assert.equal((await run('POST',body,'https://external.invalid')).status,403);
+ for(const v of ['address=bad',body+'&'+body,body+'&other=1','address=first%40example.invalid%0Asecond%40example.invalid'])assert.equal((await run('POST',v)).status,400);
+ assert.equal((await run('POST',body+'x'.repeat(4096))).status,413);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,0);
+ const a=await run('POST',body);
+ assert.equal(a.status,200);
+ assert.deepEqual(a,await run('POST',body));
+ assert.deepEqual(a,await run('POST','address=unknown%40example.invalid'));
+ assert.doesNotMatch(a.html,/example.invalid/);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,2);
+ assert.deepEqual(db.prepare('select contact_id from marketing_permissions where permitted=1').all().map(x=>x.contact_id),['owner']);
+ assert.equal(db.prepare('select email_dnd+sms_dnd n from contact_preferences').get().n,2);
+ assert.equal(calls.length,0);
+});
+
+test('link cannot withdraw permission from a replacement address or handle ambiguous tokens',async t=>{
+ const {db,smtp,activate,env,calls}=fixture(t);
+ await activate();
+ env.CRM_URL='https://crm.example.com';env.CRM_UNSUBSCRIBE_VERIFIED='1';
+ db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'yes')");
+ await smtp.send({...message,category:'marketing'});
+ const link=new URL(calls.at(-1).headers['List-Unsubscribe'].slice(1,-1));
+ db.exec("UPDATE contacts SET email='changed@example.invalid' WHERE id='person';INSERT INTO marketing_permissions VALUES('person',1,2,'new')");
+ const post=async url=>{
+   const form=new FormData();form.set('List-Unsubscribe','One-Click');
+   const response=new Response(form);
+   const req=Object.assign(Readable.from([Buffer.from(await response.arrayBuffer())]),{method:'POST',headers:{'content-type':response.headers.get('content-type')}});
+   let status;
+   await unsubscribe(db,url,req,{writeHead(n){status=n},end(){}});
+   return status;
+ };
+ assert.equal(await post(new URL(link+'&t=again')),400);
+ assert.equal(await post(link),200);
+ assert.equal(db.prepare('select permitted from marketing_permissions').get().permitted,1);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,1);
+});

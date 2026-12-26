@@ -177,3 +177,23 @@ test('appointment types share conflicts, pin duration, and block management thro
  await assert.rejects(service.manage({token,action:'view'},website,connection),{status:403});
  assert.equal((await service.manage({token,action:'view'},demo,connection)).id,b.id);
 });
+
+test('Local SEO alias honours distinct UK hours, seasonal time change and exceptions',async t=>{
+ const db=database(t), clock=()=>Date.parse('2027-03-23T00:00Z');
+ const booking=bookingService(db,{}, {demo:true,clock});
+ const week=[{start:'06:00',end:'23:00'}],sun=[{start:'14:00',end:'18:00'}];
+ const base={...schedule,enabled:true,timezone:'Europe/London',interval:30,days:[0,3,4],horizon:30};
+ const p={approved:true,type:'round-robin',confirmedSingleOrganiser:true,target:'one',conflicts:['one'],schedule:base,weekly:{0:sun,3:week,4:week},exceptions:{'2027-03-25':[]}};
+ const read=()=>serviceBooking('5-mile-takeover',base,null,{'local-seo':p});
+ const service=read().schedule;
+ assert.equal(service.service,'local-seo');
+ const slots=day=>booking.availability(day,service,null);
+ assert.equal((await slots('2027-03-24'))[0].start,'2027-03-24T06:00:00.000Z');
+ assert.deepEqual(await slots('2027-03-25'),[]);
+ assert.equal((await slots('2027-03-28'))[0].start,'2027-03-28T13:00:00.000Z');
+ assert.equal((await slots('2027-03-28')).at(-1).end,'2027-03-28T17:00:00.000Z');
+ assert.equal((await slots('2027-03-31')).at(-1).end,'2027-03-31T22:00:00.000Z');
+ await assert.rejects(booking.book({...request(),start:'2027-03-28T10:00:00.000Z'},service,null),{status:409});
+ p.weekly[0]=[...sun,...sun];assert.throws(read,{status:400});
+ delete p.weekly[0];assert.throws(read,{status:400});
+});

@@ -1,5 +1,5 @@
 import {nativeForms} from './native-forms.mjs';
-import {services,serviceBooking} from './booking-profiles.mjs';
+import {services,serviceBooking,bookingAliases} from './booking-profiles.mjs';
 import {catalog} from './landing.mjs';
 import {billingCalendar} from './billing-calendar.mjs';
 import {webcare,webcareReader} from './webcare.mjs';
@@ -210,7 +210,7 @@ const server = createServer(async (request, response) => {
   const path = url.pathname;
   const method = request.method;
   try {
-    if(path==='/unsubscribe')return await unsubscribe(db,url,request,response);
+    if(path==='/unsubscribe')return await unsubscribe(db,url,request,response,maxAttempts);
     if (protectedPath(path) && !await auth(request, response)) return;
     if(path==='/forms.css'&&method==='GET')return staticFile(response,'forms.css','text/css; charset=utf-8');
     if(path==='/admin/forms'||path.startsWith('/admin/forms/')||path.startsWith('/forms/'))return await formsHandler(request,response,url);
@@ -325,7 +325,7 @@ const server = createServer(async (request, response) => {
         if(key)response.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
         return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
       }
-      if (bookingPaths.has(path)||(/^\/(?:book|widget\/bookings)\/[^/]+$/.test(path)&&services.has(path.split('/').at(-1)))) return staticFile(response, 'booking.html','text/html; charset=utf-8');
+      if (bookingPaths.has(path)||(/^\/(?:book|widget\/bookings)\/[^/]+$/.test(path)&&(services.has(path.split('/').at(-1))||bookingAliases.has(path.split('/').at(-1))))) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
       if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/workflow-flow.js','/workflow-flow.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 

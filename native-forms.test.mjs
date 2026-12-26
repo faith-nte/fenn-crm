@@ -99,7 +99,15 @@ test('host activation checks every path and target and rejects legacy opt-out su
   assert.equal(approvedHosts(routes).size, 0);
   assert.throws(() => approvedHosts(routes, host, '/forms/contact'));
   assert.equal(approvedHosts(routes, host, '/forms/contact,/book/never-miss-a-call').size, 1);
-  assert.equal(journey('bye.fenn.digital', '/unsubscribe'), null);
+  const bye='bye.fenn.digital';
+  const oldRoutes={[bye]:{'/':'root','/unsubscribe':'legacy'}};
+  assert.throws(()=>approvedHosts(oldRoutes,bye,''));
+  assert.equal(approvedHosts(oldRoutes,bye,'/unsubscribe').size,1);
+  for(const path of Object.keys(oldRoutes[bye])){
+    assert.match(renderJourney(bye,path),/work\.fenn\.digital\/unsubscribe/);
+    assert.doesNotMatch(renderJourney(bye,path),/success|have unsubscribed/i);
+  }
+  assert.equal(journey(bye,'/unknown'),null);
   assert.equal(journey(host, '/other'), null);
   assert.throws(() =>
     approvedHosts(

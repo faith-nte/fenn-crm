@@ -58,9 +58,8 @@ export function catalog(directory,env={}){
   }
   return {index,preview,publicPage,candidate,native};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const site=catalog(process.env.FENN_LANDING_DATA,process.env);
-  createServer((req,res)=>{
+export function landingServer(site){
+  return createServer((req,res)=>{
     if(!['GET','HEAD'].includes(req.method))return res.writeHead(405).end();
     const host=(req.headers.host||'').split(':')[0].toLowerCase();
     const path=req.url.split('?')[0].replace(/\/+$/,'')||'/';
@@ -71,8 +70,14 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         if(path==='/forms.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(readFileSync(new URL('./public/forms.css',import.meta.url)));
       }
       const html=site.publicPage(host,path);
+      // Never forward provider query data or claim that visiting a URL changed consent.
+      if(html!=null&&site.native.has(host)&&host==='bye.fenn.digital')
+        return res.writeHead(302,{'Location':'https://work.fenn.digital/unsubscribe','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();
       if(html==null)return res.writeHead(404).end('Page not found');
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}).end(html);
     }catch{res.writeHead(503).end('Page unavailable')}
-  }).listen(Number(process.env.FENN_LANDING_PORT||4320),'127.0.0.1');
+  });
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  landingServer(catalog(process.env.FENN_LANDING_DATA,process.env)).listen(Number(process.env.FENN_LANDING_PORT||4320),'127.0.0.1');
 }

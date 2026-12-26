@@ -1,4 +1,4 @@
-import { BookingError, scheduleFromInput } from './calendar.mjs';
+import { BookingError, scheduleFromInput, serviceHours } from './calendar.mjs';
 
 // Historical provider IDs stay outside source control. A route is opt-in and
 // must have a reviewed calendar assignment, conflict set and availability.
@@ -12,7 +12,10 @@ export const services = new Map([
   ['local-seo', ['Local SEO', 30, 'round-robin']],
 ]);
 
+export const bookingAliases=new Map([['5-mile-takeover','local-seo']]);
+
 export function serviceBooking(name, base, connection, profiles, demo = false) {
+  name=bookingAliases.get(name)??name;
   if (!name) return { schedule: base, connection };
   const spec = services.get(name);
   if (!spec) throw new BookingError(404, 'Unknown appointment type.');
@@ -41,5 +44,6 @@ export function serviceBooking(name, base, connection, profiles, demo = false) {
     { ...(demo ? base : p.schedule), title, duration, enabled: demo || p.schedule?.enabled === true },
     base,
   );
-  return { schedule: { ...schedule, service: name }, connection: { target, conflicts } };
+  const hours=demo?schedule:serviceHours(schedule,p.weekly,p.exceptions);
+  return { schedule: { ...hours, service: name }, connection: { target, conflicts } };
 }
