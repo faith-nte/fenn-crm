@@ -1006,6 +1006,33 @@ async function marketingPage(){
  };
  filter.onchange=()=>{folderForm.hidden=true;load(filter.value).catch(e=>report(e))};
  el('template-search').oninput=render;
+ let originals=[];
+ async function sourceLibrary(upload){
+  const load=el('source-load');load.disabled=true;
+  try{
+   let file;
+   if(upload){
+    const selected=el('source-file').files[0];
+    if(!selected||selected.size>4194304)throw Error('Select a review file up to 4 MiB.');
+    file=JSON.parse(await selected.text());
+    if(file?.format!=='fenn.template-review.v1')throw Error('Choose a Fenn template review file.');
+   }
+   originals=await api('marketing/source-templates',file);
+   el('source-select').replaceChildren(...originals.map((r,i)=>new Option(r.folder+' / '+r.name,i)));
+   el('source-open').disabled=!originals.length;
+   status('source-status',originals.length+' source templates in review.');
+  }catch(e){report(e,'source-status')}finally{load.disabled=false}
+ }
+ el('source-review').ontoggle=e=>{if(e.target.open)sourceLibrary(false)};
+ el('source-load').onclick=()=>sourceLibrary(true);
+ el('source-open').onclick=async()=>{
+  const row=originals[el('source-select').value];if(!row||!guard())return;
+  await edit(null);
+  el('template-name').value=row.name;
+  el('template-body').value=row.body.replaceAll('{{contact.first_name}}','{{name}}').replaceAll('{{contact.name}}','{{full_name}}');
+  dirty=true;status('template-status','Add a subject and check all variables, links and wording before saving.');
+  el('template-subject').focus();
+ };
  el('template-new').onclick=()=>{if(guard()){edit(null);el('template-name').focus()}};
  form.oninput=()=>{dirty=true};
  for(const id of ['template-subject','template-body'])el(id).onfocus=e=>{field=e.target};
