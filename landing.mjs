@@ -1,4 +1,5 @@
 // Public route serving and authenticated, script-free archive previews.
+import {clickPath,reviewLinks,routeClick} from './legacy-clicks.mjs';
 import {approvedHosts,renderJourney,routeReview} from './funnel-pages.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -9,6 +10,9 @@ const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 export function catalog(directory,env={}){
   const {groups,publicRoutes}=JSON.parse(readFileSync(join(directory,'routes.json'),'utf8'));
   const native=approvedHosts(publicRoutes,env.FENN_NATIVE_HOSTS,env.FENN_VERIFIED_TARGETS);
+  const clicks=env.FENN_REVIEWED_CLICKS==='1'
+    ?reviewLinks(JSON.parse(readFileSync(join(directory,'reviewed-clicks.json'),'utf8')),publicRoutes)
+    :null;
   const pages=new Map();
   for(const group of groups){
     if(!/^[a-z0-9-]+$/.test(group.slug))throw Error('Invalid group');
@@ -56,7 +60,7 @@ export function catalog(directory,env={}){
     if(!host&&!path)return routeReview(publicRoutes);
     return Object.hasOwn(publicRoutes,host)&&Object.hasOwn(publicRoutes[host],path)?renderJourney(host,path,true):null;
   }
-  return {index,preview,publicPage,candidate,native};
+  return {index,preview,publicPage,candidate,native,clicks};
 }
 export function landingServer(site){
   return createServer((req,res)=>{
@@ -65,6 +69,7 @@ export function landingServer(site){
     const path=req.url.split('?')[0].replace(/\/+$/,'')||'/';
     if(['localhost','127.0.0.1'].includes(host)&&path==='/health')return res.end('OK');
     try{
+      if(site.clicks&&host==='crm.fenn.digital'&&path===clickPath)return routeClick(site.clicks,req.url,res);
       if(site.native.has(host)){
         res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
         if(path==='/forms.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(readFileSync(new URL('./public/forms.css',import.meta.url)));

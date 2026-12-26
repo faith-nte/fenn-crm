@@ -139,6 +139,7 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
   // Keep both slots unavailable while a provider write has an unknown outcome.
   db.exec('CREATE TABLE IF NOT EXISTS booking_services(booking_id TEXT PRIMARY KEY REFERENCES bookings(id),service TEXT NOT NULL)');
   const serviceOf=id=>db.prepare('SELECT service FROM booking_services WHERE booking_id=?').get(id)?.service||'';
+  const matchesService=(id,schedule)=>serviceOf(id)===(schedule.service||'') || (schedule.oldDefault===true&&schedule.service==='website-consultation'&&!serviceOf(id));
   const hold = db.prepare('SELECT * FROM booking_changes WHERE booking_id=?');
   const held = (from, until) => db.prepare(
     'SELECT 1 FROM booking_changes WHERE hold_from < ? AND hold_until > ?').get(until, from);
@@ -149,6 +150,20 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
     Date.parse(event.start?.dateTime) === row.starts && Date.parse(event.end?.dateTime) === row.ends;
   const ready = (event,row) => matches(event,row) && /^https:\/\/meet\.google\.com\/[a-z-]+$/.test(event.hangoutLink);
   const pending = () => new BookingError(503,'Calendar confirmation pending. Retry the same request or contact the organiser.');
+  // Reservations and in-flight moves hold capacity. Count an appointment
+  // once per local day even when a move stays within that day.
+  function full(day,schedule,exclude=''){
+    if(!schedule.dailyLimit)return false;
+    const first=dayStart(day)-dayMs;
+    const last=first+3*dayMs;
+    const rows=db.prepare(`SELECT b.starts,m.starts AS moving FROM bookings b
+      LEFT JOIN booking_services s ON b.id=s.booking_id
+      LEFT JOIN booking_changes m ON b.id=m.booking_id
+      WHERE b.state<>'released' AND b.id<>? AND COALESCE(s.service,'website-consultation')=?
+      AND (b.starts BETWEEN ? AND ? OR m.starts BETWEEN ? AND ?)`)
+      .all(exclude,schedule.service,first,last,first,last);
+    return rows.filter(r=>[r.starts,r.moving].some(ms=>ms!=null&&localDate(ms,schedule.timezone)===day)).length>=schedule.dailyLimit;
+  }
   async function availability(day, schedule, connection) {
     const options = candidates(day, schedule, clock());
     if (!options.length) return [];
@@ -156,6 +171,7 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
     const until = options.at(-1).until;
     const external = demo ? [] : await google.busy(connection, from, until);
     if (!demo) await reconcile(from, until);
+    if(full(day,schedule))return [];
     const local = localBlocks(db, from, until);
     return options.filter((option) =>
       !external.some((block) => overlaps(option.from, option.until, block.start, block.end))
@@ -215,14 +231,14 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
     const { row, fresh } = atomic(db, () => {
       const existing = get.get(id);
       if (existing) {
-        if (serviceOf(id)!==(schedule.service||'') || existing.email !== email || existing.starts !== starts || existing.name !== name || existing.notes !== notes || !matchesPreferences(db,id,prefs)) {
+        if (!matchesService(id,schedule) || existing.email !== email || existing.starts !== starts || existing.name !== name || existing.notes !== notes || !matchesPreferences(db,id,prefs)) {
           throw new BookingError(409, 'Start a new booking to change those details.');
         }
         if (existing.state === 'released') throw new BookingError(409, 'That time is no longer available. Choose another.');
         return { row: existing, fresh: false };
       }
       const slot = candidates(localDate(starts, schedule.timezone), schedule, clock()).find((item) => item.start === starts);
-      if (!slot || held(slot.from, slot.until) || localBlocks(db, slot.from, slot.until).length) throw new BookingError(409, 'That time is no longer available. Choose another.');
+      if (!slot || full(localDate(starts,schedule.timezone),schedule) || held(slot.from, slot.until) || localBlocks(db, slot.from, slot.until).length) throw new BookingError(409, 'That time is no longer available. Choose another.');
       db.prepare("INSERT INTO bookings VALUES (?,NULL,?,?,?,?,?,?,?,'pending',?,?)")
         .run(id, name, email, notes, slot.start, slot.end, slot.from, slot.until, demo ? 'demo' : connection.target, clock());
       if(schedule.service)db.prepare('INSERT INTO booking_services VALUES(?,?)').run(id,schedule.service);
@@ -278,7 +294,7 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
     const denied = () => new BookingError(403,'This appointment link is invalid or expired.');
     if (!managementKey || !parts || !timingSafeEqual(Buffer.from(parts[2]),Buffer.from(sign(parts[1])))) throw denied();
     const id = parts[1], row = get.get(id);
-    if (!row || serviceOf(id)!==(schedule.service||'') || row.state !== 'confirmed' || row.starts <= clock() || demo !== (row.calendar === 'demo')) throw denied();
+    if (!row || !matchesService(id,schedule) || row.state !== 'confirmed' || row.starts <= clock() || demo !== (row.calendar === 'demo')) throw denied();
     if (input.action === 'view') {
       const change = hold.get(id);
       return {...result(row), retry:change ? {action:change.starts===null?'cancel':'move',
@@ -297,7 +313,7 @@ export function bookingService(db, google, { demo = false, clock = Date.now, man
       }
       if (db.prepare("SELECT 1 FROM notification_jobs WHERE booking_id=? AND state='sending'").get(id)) throw conflict();
       const slot = move ? candidates(localDate(start,schedule.timezone),schedule,clock()).find(x=>x.start===start) : null;
-      if (move && (!schedule.enabled || !slot || held(slot.from,slot.until) || localBlocks(db,slot.from,slot.until).length)) throw conflict();
+      if (move && (!schedule.enabled || !slot || full(localDate(start,schedule.timezone),schedule,id) || held(slot.from,slot.until) || localBlocks(db,slot.from,slot.until).length)) throw conflict();
       db.prepare('INSERT INTO booking_changes VALUES(?,?,?,?,?,?)').run(id,row.starts,start,slot?.end??null,slot?.from??null,slot?.until??null);
       return hold.get(id);
     });

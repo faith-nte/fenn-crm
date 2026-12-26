@@ -34,11 +34,33 @@ On 26 December the live GHL workflow showed seven past enrolments and none queue
 3. A native marketing link uses an opaque token. An old landing URL has no trustworthy address. The two enabled landing routes redirect to the canonical /unsubscribe without forwarding query details. Include /unsubscribe in FENN_VERIFIED_TARGETS only after the complete flow passes. Anonymous address entry records marketing suppression with a uniform response. It never grants permission or removes existing DND. It does not grant an anonymous visitor power to disable transactional mail. Retain GHL for the original email-wide restriction until equivalent verified processing is available.
 4. Prove consent restrictions survive rollback and verify provider-side feedback independently. Never turn off the only working endpoint for previously issued links.
 
+### Historical tracking host
+
+A mailbox sample contained 53 distinct unsubscribe URLs and 45 ordinary links on the same crm.fenn.digital click path. These are tracked URLs, not people or proof of withdrawal. Preserve that host and the subscription while inventorying all previously sent mail. No wildcard redirect. Verify DNS, whitelabel access, other APIs and redirect dependencies separately.
+
+For isolated replay, supply a private JSON array of url and destination pairs on standard input to `node legacy-clicks.mjs /private/routes.json`. Use reviewed historical links from sent content only. Inspect the link label and destination offline without following it. Store the output privately as reviewed-clicks.json beside routes.json. Never include the raw export in the image, logs or repository. Only an exact digest match can redirect, and only to a listed Fenn page or the email preferences form. A partial digest list is a rehearsal fixture only.
+
+FENN_REVIEWED_CLICKS=1 is off by default. Test the exact click path on the landing service in isolation. Unmapped clicks must never change preferences, forward tokens or report success. Any unknown destination, missing coverage or email-wide DND gap blocks switching. Never direct all requests for the tracking hostname to this service.
+
 ## Appointments
 
 Seven appointment types are in booking-profiles.mjs. Store CRM_BOOKING_PROFILES as a private JSON object keyed by service slug. Each needs approved=true, matching type, target, conflicts including the target and a reviewed schedule with enabled=true. Verify availability, holidays, timezone, buffers, notice, assignment, form and reminder rules per calendar. Four personal calendars need owner mapping. Two rotation calendars and the demo event require actual team or capacity handling unless the owner confirms single-organiser behaviour with confirmedSingleOrganiser=true. Preserve the existing default booking link.
 
 The Local SEO calendar exposes the 5-mile-takeover alias and one assigned organiser. Its Work Hours schedule uses Europe/London, Wednesday and Thursday 06:00–23:00 and Sunday 14:00–18:00. Verify buffers, booking rules and date exceptions before enabling. Profile weekly maps each enabled weekday (Sunday 0) to an array of start and end pairs in HH:MM. The exceptions object maps ISO dates to replacement arrays. An empty array closes a day. Test the public alias and the canonical route.
+
+Set useSourceRules on each reviewed profile only after confirming the source schedule, date exceptions, organiser and absence of any hidden constraints. replaceDefault on website-consultation applies that profile to the original default route. Keep both flags off until approved. The two rotating calendars showed one organiser. All six staff calendar summaries showed Wednesday, Thursday and Sunday with varying hours. The exact Work Hours range was opened on Local SEO. Check individual exceptions before enabling the shared schedule. Demo Call showed one seat, Monday to Thursday 10:00–16:00. No production booking was made.
+
+| Calendar | Interval (min) | Notice | Window (days) | Buffers (min) | Daily maximum |
+|---|---:|---|---:|---|---:|
+| Clinician Website Fit Call | 30 | Blank | Blank | 15 / 15 | Blank |
+| Website Consultation | 30 | 1 hour | 60 | 15 / 15 | 5 |
+| Mortgage Broker | 30 | Blank | Blank | 15 / 15 | Blank |
+| Local SEO Review | 30 | 3 days | 6 | 0 / 0 | Blank |
+| Never Miss Any Call Again | 30 | 1 hour | 60 | 15 / 15 | 5 |
+| Demo Call | 30 | 1 day | 30 | 0 / 10 | Blank |
+| Local SEO | 60 | 1 day | Blank | 0 / 0 | Blank |
+
+The daily cap includes pending local reservations and in-flight moves. Check historical bookings outside Fenn separately. Blank notice is provisionally zero, and blank buffers are zero. Validate time boundaries and date range semantics against GHL.
 
 CRM_BOOKING_MANAGEMENT controls signed change links. Protect the management key across restores. Test collisions, Meet creation, reschedule, cancellation and stale reminder removal using a sandbox calendar. Public availability was visible for the existing booking page. No live booking was made. Reconcile three pending email reminders for 6 January before enabling any booking sender. Review SMS separately.
 

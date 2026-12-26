@@ -197,3 +197,54 @@ test('Local SEO alias honours distinct UK hours, seasonal time change and except
  p.weekly[0]=[...sun,...sun];assert.throws(read,{status:400});
  delete p.weekly[0];assert.throws(read,{status:400});
 });
+
+test('source calendar rules, five-booking cap, retries and cancellation',async t=>{
+ const db=database(t),base={...schedule,enabled:true};
+ const profile={type:'personal',approved:true,replaceDefault:true,useSourceRules:true,target:'primary',conflicts:['primary'],schedule:{enabled:true}};
+ const profiles={'website-consultation':profile};
+ const plan=serviceBooking(null,base,null,profiles).schedule;
+ assert.equal(plan.dailyLimit,5);
+ const api=bookingService(db,{}, {demo:true,clock:()=>Date.parse('2027-03-29T10:00Z'),managementKey:'mock',origin:'https://example.invalid'});
+ const day='2027-03-31';
+ const available=await api.availability(day,plan,null);
+ const input=i=>({...request(),start:available[i*2].start});
+ const first=input(0),initial=await api.book(first,plan,null);
+ for(let i=1;i<5;i++)await api.book(input(i),plan,null);
+ assert.deepEqual(await api.availability(day,plan,null),[]);
+ await assert.rejects(api.book(input(5),plan,null),{status:409});
+ assert.equal((await api.book(first,plan,null)).id,initial.id);
+ const extra=await api.book({...request(),start:'2027-04-01T08:00:00.000Z'},plan,null);
+ const change=(b,action)=>({token:b.manage.split('#manage=')[1],original:Date.parse(b.start),action});
+ await assert.rejects(api.manage({...change(extra,'move'),start:input(5).start},plan,null),{status:409});
+ await api.manage(change(initial,'cancel'),plan,null);
+ assert.ok((await api.availability(day,plan,null)).length);
+ await api.book(input(5),plan,null);
+ assert.deepEqual(await api.availability(day,plan,null),[]);
+});
+
+test('each reviewed profile has a source rule and blank horizons require a decision',()=>{
+ for(const [name,[,duration,type]] of services){
+   const p={approved:true,type,useSourceRules:true,confirmedSingleOrganiser:true,target:'one',conflicts:['one'],schedule:{enabled:true}};
+   const read=()=>serviceBooking(name,{...schedule,enabled:true},null,{[name]:p}).schedule;
+   if(['clinician-website-fit-call','mortgage-broker-crm','local-seo'].includes(name))assert.throws(read,{status:400});
+   p.schedule.horizon=45;
+   const plan=read();
+   assert.equal(plan.duration,duration);
+   assert.equal(plan.interval,name==='local-seo'?60:30);
+   assert.equal(plan.timezone,'Europe/London');
+   if(name==='demo'){assert.equal(plan.after,10);assert.deepEqual(plan.days,[1,2,3,4])}
+   if(name==='local-seo-review'){assert.equal(plan.notice,4320);assert.equal(plan.horizon,6)}
+ }
+});
+
+test('an existing default booking remains manageable only through the approved original route',async t=>{
+ const db=database(t);
+ const clock=()=>Date.parse('2027-03-28T10:00Z');
+ const api=bookingService(db,{}, {demo:true,clock,managementKey:'synthetic',origin:'https://example.invalid'});
+ const b=await api.book(request(),schedule,connection);
+ const view={token:b.manage.split('#manage=')[1],action:'view'};
+ const profile={type:'personal',approved:true,replaceDefault:true,useSourceRules:true,target:'primary',conflicts:['primary'],schedule:{enabled:true}};
+ const current=name=>serviceBooking(name,{...schedule,enabled:true},null,{'website-consultation':profile}).schedule;
+ assert.equal((await api.manage(view,current(null),connection)).id,b.id);
+ await assert.rejects(api.manage(view,current('website-consultation'),connection),{status:403});
+});
