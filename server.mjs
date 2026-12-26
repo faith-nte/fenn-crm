@@ -1,3 +1,4 @@
+import {studio} from './funnel-studio.mjs';
 import {assetStore} from './form-assets.mjs';
 import {nativeForms} from './native-forms.mjs';
 import {services,serviceBooking,bookingAliases} from './booking-profiles.mjs';
@@ -52,6 +53,7 @@ if (bind !== '127.0.0.1' && (demo || !origin.startsWith('https://') || !process.
 }
 if (demo && !process.env.CRM_DATA_DIR) throw new Error('Demo mode needs a separate CRM_DATA_DIR for test contacts and bookings.');
 const db = openStore();
+const funnels=studio(db,process.env.FENN_LANDING_DATA);
 migrateGrowth(db);
 migrateBilling(db);
 const billingConfig=stripeConfig();
@@ -223,6 +225,16 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
+    }
+    if(method==='GET'){
+      if(path==='/admin/funnels')return staticFile(response,'funnels.html','text/html; charset=utf-8');
+      if(path==='/admin/funnels.js')return staticFile(response,'funnels.js','text/javascript; charset=utf-8');
+      if(path==='/admin/funnels.css')return staticFile(response,'funnels.css','text/css; charset=utf-8');
+      if(path==='/admin/api/funnels')return json(response,funnels.list());
+    }
+    if(path==='/admin/api/funnels'&&method==='POST'){
+      if(request.headers.origin!==origin)throw new BookingError(403,'Open the editor on this site.');
+      return json(response,funnels.save(await input(request,131072)));
     }
     if(path==='/smtp/brevo'&&method==='POST'){
       if(demo||!feedbackAuthorised(request.headers.authorization,process.env.CRM_BREVO_FEEDBACK_KEY))

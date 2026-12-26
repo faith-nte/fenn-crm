@@ -26,7 +26,7 @@ const child=spawn(process.execPath,['server.mjs'],{env:{PATH:process.env.PATH,HO
 let browser;
 try{
   for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)break}catch{}await delay(100)}
-  for(const path of ['/admin/forms','/admin/forms/contact','/admin/landing-candidate'])
+  for(const path of ['/admin/funnels','/admin/api/funnels','/admin/forms','/admin/forms/contact','/admin/landing-candidate'])
     assert.equal((await fetch(origin+path)).status,401);
   const url=origin+'/admin/api/contacts';
   assert.equal((await fetch(url)).status,401);
@@ -44,6 +44,18 @@ try{
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
     page.setDefaultTimeout(5000);
+    await page.goto(origin+'/admin/funnels');
+    await page.getByRole('button',{name:'New page'}).click();
+    await page.getByLabel('Page path').fill('/demo-'+width);
+    await page.getByLabel('Page title').fill('New funnel '+width);
+    await page.getByLabel('text 1').fill('Request a call');
+    await page.getByLabel('Move up').last().click();
+    await page.getByRole('button',{name:'Save draft'}).click();
+    await page.getByText('Draft saved').waitFor();
+    await page.reload();
+    await page.getByRole('button',{name:new RegExp('New funnel '+width)}).click();
+    await page.getByLabel('Mobile',{exact:true}).click();
+    assert.equal(await page.getByLabel('text 2').inputValue(),'Request a call');
     await page.goto(origin+"/unsubscribe");
     await page.getByLabel("Email address").fill("optout"+width+"@example.invalid");
     await page.getByRole("button",{name:"Unsubscribe from marketing emails"}).click();
