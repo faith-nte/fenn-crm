@@ -16,6 +16,12 @@ export function catalog(directory){
     }
   }
   const assets=new Set([...pages.values()].map(({page})=>page.asset));
+  for(const routes of Object.values(publicRoutes)){
+    for(const asset of Object.values(routes)){
+      if(typeof asset!=='string'||!/^[A-Za-z0-9_-]+\.html$/.test(asset))throw Error('Invalid route asset');
+      assets.add(asset);
+    }
+  }
   function read(asset){
     if(!assets.has(asset))return null;
     return readFileSync(join(directory,'pages',asset),'utf8');
