@@ -9,7 +9,7 @@ import {migrateGrowth,recordMarketingPermission,createOpportunity} from './growt
 import {migrateBilling} from './stripe-billing.mjs';
 import {migrateBillingNotifications} from './billing-notifications.mjs';
 import {migrateOutbox,worker} from './native-outbox.mjs';
-import {migrateCrmAutomation,crmEventHandlers,approveCrmJob,runCrmAutomation} from './crm-automation.mjs';
+import {migrateCrmAutomation,crmEventHandlers,runCrmAutomation} from './crm-automation.mjs';
 import {migratePreferences,preferences,setPreferences,communicationAllowed} from './communication-policy.mjs';
 import {sendGraphTest,migrateGraphs,graphOperation,graphWorkspace,graphHandlers,reconcileGraphFailures} from './workflow-graphs.mjs';
 import {saveTemplate} from './marketing-automation.mjs';
@@ -46,17 +46,17 @@ test('new draft does not mutate published version; pause cancels queued continua
  assert.equal(JSON.parse(f.db.prepare('SELECT definition FROM workflow_versions WHERE workflow_id=?').get(w.id).definition).actions[1].value,'old');
  f.op('pause',{id:w.id,revision:w.revision});f.advance(60000);f.drain();assert.equal(f.enroll()[0].state,'cancelled');assert.deepEqual(f.tags('qa'),[]);
 });
-test('email uses existing approval queue, pinned template, no provider call when gate disabled, DND cancels pending email',async t=>{
- const f=fixture(t);f.enable();const template=f.template();f.publish(f.save([{type:'send_email',templateId:template.id},{type:'add_tag',value:'delivered'}]));f.contact();f.drain();
- const j=f.db.prepare('SELECT * FROM crm_automation_jobs').get();assert.equal(j.state,'held');assert.equal(f.enroll()[0].state,'waiting_email');assert.equal(j.template_version,1);
- approveCrmJob(f.db,{id:j.id,confirmation:'APPROVE EMAIL'},f.now());let sends=0;
+test('automatic email uses existing delivery queue, pinned template, no provider call when gate disabled, DND cancels pending email',async t=>{
+ const f=fixture(t);f.enable();const template=f.template();f.publish(f.save([{type:'send_email',templateId:template.id},{type:'add_tag',value:'delivered'}]));f.contact();recordMarketingPermission(f.db,'qa',true,'Synthetic opt-in');f.drain();
+ const j=f.db.prepare('SELECT * FROM crm_automation_jobs').get();assert.equal(j.state,'pending');assert.equal(j.approved_at,f.now());assert.equal(f.enroll()[0].state,'waiting_email');assert.equal(j.template_version,1);
+ let sends=0;
  const opts={mail:{send:async()=>sends++},approvedMailbox:'owner@example.invalid',mailbox:()=> 'owner@example.invalid',clock:f.now};
  await runCrmAutomation(f.db,opts);assert.equal(sends,0);
  atomic(f.db,()=>setPreferences(f.db,'qa',{global:false,email:true,sms:false},'owner',f.now()));await runCrmAutomation(f.db,{...opts,enabled:true});f.drain();assert.equal(sends,0);assert.equal(f.enroll()[0].state,'cancelled');assert.deepEqual(f.tags('qa'),[]);
 });
-test('approved synthetic email advances once with native job completion',async t=>{
- const f=fixture(t);f.enable();f.publish(f.save([{type:'send_email',templateId:f.template().id},{type:'add_tag',value:'delivered'}]));f.contact();f.drain();
- const j=f.db.prepare('SELECT * FROM crm_automation_jobs').get();approveCrmJob(f.db,{id:j.id,confirmation:'APPROVE EMAIL'},f.now());let calls=0;
+test('automatic synthetic email advances once with native job completion',async t=>{
+ const f=fixture(t);f.enable();f.publish(f.save([{type:'send_email',templateId:f.template().id},{type:'add_tag',value:'delivered'}]));f.contact();recordMarketingPermission(f.db,'qa',true,'Synthetic opt-in');f.drain();
+ let calls=0;
  await runCrmAutomation(f.db,{enabled:true,mail:{send:async()=>calls++},approvedMailbox:'owner@example.invalid',mailbox:()=> 'owner@example.invalid',clock:f.now});f.drain();assert.equal(calls,1);assert.deepEqual(f.tags('qa'),['delivered']);assert.equal(f.enroll()[0].state,'completed');
 });
 test('DND actions and direct owner changes audit and emit; channel-specific restrictions and withdrawal survive restart',t=>{
@@ -175,7 +175,7 @@ test('contact creation commits explicit email permission before workflow process
  assert.throws(()=>saveContact(db,{...data,emailConsent:{...emailConsent,evidence:' '}}),/how and when/);
  assert.equal(db.prepare('SELECT count(*) n FROM contacts').get().n,0);
  const c=saveContact(db,{...data,emailConsent});f.drain();
- assert.equal(db.prepare('SELECT state FROM crm_automation_jobs').get().state,'held');
+ assert.equal(db.prepare('SELECT state FROM crm_automation_jobs').get().state,'pending');
  assert.equal(communicationAllowed(db,c.id,'sms','marketing'),false);
  const updated=saveContact(db,{...data,id:c.id,revision:c.revision,company:'Updated'});
  assert.equal(communicationAllowed(db,c.id,'email','marketing'),true);
@@ -194,4 +194,22 @@ test('unknown stays restricted and later consent does not replay a creation trig
  saveContact(db,edit);f.drain();
  assert.equal(communicationAllowed(db,c.id,'email','marketing'),true);
  assert.equal(db.prepare('SELECT count(*) n FROM crm_automation_jobs').get().n,0);
+});
+
+test('automatic graph emails recheck opt-in, including transactional templates, and never release old holds',async t=>{
+ const f=fixture(t),db=f.db;f.enable();
+ f.publish(f.save([{type:'send_email',templateId:f.template().id}]));
+ for(const id of ['unknown','withdraw','legacy','allowed']){
+  f.contact(id);
+  if(id!=='unknown')recordMarketingPermission(db,id,true,'Synthetic signup');
+ }
+ f.drain();
+ assert.equal(db.prepare('SELECT count(*) n FROM crm_automation_jobs').get().n,3);
+ db.prepare("UPDATE crm_automation_jobs SET state='held',approved_at=NULL WHERE contact_id='legacy'").run();
+ recordMarketingPermission(db,'withdraw',false,'Synthetic withdrawal');
+ const calls=[],opts={enabled:true,mail:{send:async m=>calls.push(m.contactId)},approvedMailbox:'owner@example.invalid',mailbox:()=> 'owner@example.invalid',clock:f.now};
+ for(let i=0;i<2;i++){await runCrmAutomation(db,opts);f.drain()}
+ assert.deepEqual(calls,['allowed']);
+ const state=id=>db.prepare('SELECT state FROM crm_automation_jobs WHERE contact_id=?').get(id).state;
+ assert.equal(state('legacy'),'held');assert.equal(state('withdraw'),'cancelled');
 });

@@ -19,7 +19,7 @@ const labels={
 const unavailable={'form.submitted':'Form submitted','payment.failed':'Payment declined','subscription.renewed':'Subscription renewed','workflow.scheduled':'Scheduled event'};
 export const triggerRegistry=Object.entries({...labels,...unavailable}).map(([id,label])=>({id,label,available:Object.hasOwn(labels,id),config:id.startsWith('opportunity.')?{stage:stages}:{},reason:Object.hasOwn(unavailable,id)?'Producer or contact mapping not verified':null}));
 export const actionRegistry=[
- ['send_email','Send email · owner approval'],['add_tag','Add tag'],['remove_tag','Remove tag'],['update_contact','Update contact name'],['wait','Wait'],['condition','If tag exists'],['enable_dnd','Enable DND'],['remove_from_workflow','Remove from this workflow'],['move_stage','Change opportunity stage'],['send_sms','Send SMS']
+ ['send_email','Send email · automatic with consent'],['add_tag','Add tag'],['remove_tag','Remove tag'],['update_contact','Update contact name'],['wait','Wait'],['condition','If tag exists'],['enable_dnd','Enable DND'],['remove_from_workflow','Remove from this workflow'],['move_stage','Change opportunity stage'],['send_sms','Send SMS']
 ].map(([id,label])=>({id,label,available:id!=='send_sms'}));
 const clock="CAST(unixepoch('subsec')*1000 AS INTEGER)";
 export function migrateGraphs(db){
@@ -244,6 +244,9 @@ function sourceStillValid(db,e,at){
 function eligible(db,e,at){const w=get(db,e.workflow_id);return !!w&&w.status==='active'&&w.published_version===e.version&&db.prepare('SELECT enabled FROM workflow_settings WHERE id=1').get().enabled===1&&sourceStillValid(db,e,at)}
 export function graphJobEligible(db,j,at){
  const e=db.prepare('SELECT * FROM workflow_enrolments WHERE id=?').get(j.graph_enrolment_id);
+ // A transactional template in a published graph must also pass explicit opt-in.
+ // Legacy held jobs remain subject to their existing manual approval path.
+ if(j.state!=='held'&&!communicationAllowed(db,j.contact_id,'email','marketing'))return null;
  return e?.state==='waiting_email'&&e.job_id===j.id&&eligible(db,e,at)?{contactId:e.contact_id}:null;
 }
 function enrol(db,event,_job,at){
@@ -275,11 +278,11 @@ function step(db,event,_job,at){
  const c=db.prepare('SELECT * FROM contacts WHERE id=?').get(e.contact_id);if(!c){stop(db,e,'cancelled','Contact unavailable',at);return}
  if(a.type==='send_email'){
  const t=templateVersion(db,a.templateId,a.templateVersion),email=c.email.trim().toLowerCase();
- if(!communicationAllowed(db,c.id,'email',t.kind)||db.prepare('SELECT count(*) n FROM contacts WHERE lower(trim(email))=?').get(email).n!==1){stop(db,e,'cancelled','Recipient or consent unavailable',at);return}
+ if(!communicationAllowed(db,c.id,'email','marketing')||db.prepare('SELECT count(*) n FROM contacts WHERE lower(trim(email))=?').get(email).n!==1){stop(db,e,'cancelled','Recipient or consent unavailable',at);return}
  const rendered=renderTemplate(t,{name:c.name,service:'Fenn Digital services'}),id=randomUUID();
- db.prepare(`INSERT INTO crm_automation_jobs(id,workflow_id,workflow_version,event_id,trigger,business_key,contact_id,template_id,template_version,category,recipient_hash,subject,body,due_at,next_at,state,reason,graph_enrolment_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'held','Awaiting owner approval',?)`).run(id,e.workflow_id,e.version,event.eventId,d.trigger,'graph:'+e.id+':'+e.cursor,c.id,t.id,t.version,t.kind,hash(email),rendered.subject,rendered.body,at,at,e.id);
- db.prepare("UPDATE workflow_enrolments SET state='waiting_email',job_id=?,updated_at=? WHERE id=?").run(id,at,e.id);log(db,e,'held','Email awaiting explicit approval',at);return;
+ db.prepare(`INSERT INTO crm_automation_jobs(id,workflow_id,workflow_version,event_id,trigger,business_key,contact_id,template_id,template_version,category,recipient_hash,subject,body,due_at,next_at,state,approved_at,graph_enrolment_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(id,e.workflow_id,e.version,event.eventId,d.trigger,'graph:'+e.id+':'+e.cursor,c.id,t.id,t.version,t.kind,hash(email),rendered.subject,rendered.body,at,at,at,e.id);
+ db.prepare("UPDATE workflow_enrolments SET state='waiting_email',job_id=?,updated_at=? WHERE id=?").run(id,at,e.id);log(db,e,'queued','Automatic email queued under published workflow',at);return;
  }
  if(a.type==='remove_from_workflow'){stop(db,e,'cancelled','Removed by workflow',at);return}
  if(a.type==='wait'){log(db,e,'waiting','Delay scheduled',at);advance(db,e,e.cursor+1,at,at+a.minutes*minute);return}
