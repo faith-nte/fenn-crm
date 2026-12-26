@@ -1,3 +1,4 @@
+import {catalog} from './landing.mjs';
 import {webcare} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
@@ -284,7 +285,19 @@ const server = createServer(async (request, response) => {
       if (path === '/') return redirect(response, '/admin/');
       if (path === '/admin') return redirect(response, '/admin/');
       if (['/admin/','/admin/developer','/admin/calendar','/admin/conversations','/admin/payments','/admin/pipeline','/admin/marketing','/admin/automation'].includes(path)) return staticFile(response, 'admin.html','text/html; charset=utf-8');
-      if (path === '/admin/landing-pages') return redirect(response, landingPages.href);
+      if (path === '/admin/landing-pages'||path.startsWith('/admin/landing-pages/')) {
+        if (!process.env.FENN_LANDING_DATA) {
+          if (landingPages.protocol==='https:') return redirect(response, landingPages.href);
+          return response.writeHead(503).end('Landing page archive unavailable.');
+        }
+        const archive=catalog(process.env.FENN_LANDING_DATA);
+        const key=path.slice('/admin/landing-pages/'.length);
+        const html=key?archive.preview(key):archive.index();
+        if(!html)return response.writeHead(404).end('Preview not found');
+        response.setHeader('X-Robots-Tag','noindex, nofollow');
+        if(key)response.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+        return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+      }
       if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
       if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/workflow-flow.js','/workflow-flow.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');

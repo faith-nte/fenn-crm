@@ -127,6 +127,11 @@ def main(action):
         try:
             pid = int(subprocess.check_output(['/usr/bin/systemctl','show','fenn-crm.service','-p','MainPID','--value']))
             require(pid > 1, 'no PID')
+            if cfg.get('container') is True:
+                marker = Path('/run/fenn-crm-container.pid')
+                require(marker.stat().st_uid == 0 and not marker.stat().st_mode & 0o022, 'unsafe pid file')
+                pid = int(marker.read_text().strip())
+                require(pid > 1, 'no container PID')
             actual = check_process(pid, release, data, cfg['port'], prior if action == 'preflight' else None,
                                    manual_smtp=cfg.get('manual_smtp', False),
                                    workflow_email=cfg.get('workflow_email', False))
