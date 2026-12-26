@@ -86,8 +86,12 @@ export function pipelineReport(db) {
  return STAGES.map(stage=>rows.find(r=>r.stage===stage)||{stage,count:0,valued:0,amount_minor:null});
 }
 export function recordMarketingPermission(db,contactId,permitted,evidence,t=now()){
+ return atomic(db,()=>writeMarketingPermission(db,contactId,permitted,evidence,t));
+}
+export function writeMarketingPermission(db,contactId,permitted,evidence,t){
+ if(!db.isTransaction)fail('Permission changes require a transaction');
  if(typeof permitted!=='boolean')fail('Explicit decision required');
- atomic(db,()=>{db.prepare('INSERT INTO marketing_permissions VALUES(?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET permitted=excluded.permitted,evidence=excluded.evidence,recorded_at=excluded.recorded_at').run(id(contactId),Number(permitted),str(evidence,500),t);if(!permitted)rememberWithdrawal(db,contactId,t)});
+ db.prepare('INSERT INTO marketing_permissions VALUES(?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET permitted=excluded.permitted,evidence=excluded.evidence,recorded_at=excluded.recorded_at').run(id(contactId),Number(permitted),str(evidence,500),t);if(!permitted)rememberWithdrawal(db,contactId,t);
 }
 export function createCampaignDraft(db,input,t=now()){
  const campaignId=id(input.id),title=str(input.title,200),subject=str(input.subject,200),body=str(input.body,20000);

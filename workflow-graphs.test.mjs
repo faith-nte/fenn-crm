@@ -1,4 +1,4 @@
-import {migrateContacts,contactDetail} from './contact-management.mjs';
+import {saveContact,migrateContacts,contactDetail} from './contact-management.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -165,4 +165,33 @@ test('workflow contact preview and explicit single-email delivery recheck contac
  await assert.rejects(send({requestId:'12345678-4321-4321-8123-123456789abd'}));
  assert.equal(calls.length,1);
  assert.equal(f.enroll().length,0);
+});
+
+test('contact creation commits explicit email permission before workflow processing',t=>{
+ const f=fixture(t),db=f.db;migrateContacts(db);f.enable();
+ f.publish(f.save([{type:'send_email',templateId:f.template('marketing').id}]));
+ const email='optin@example.invalid',data={firstName:'Test',email,phone:'+447000000000'};
+ const emailConsent={address:email,permitted:true,evidence:'Synthetic signup form today'};
+ assert.throws(()=>saveContact(db,{...data,emailConsent:{...emailConsent,evidence:' '}}),/how and when/);
+ assert.equal(db.prepare('SELECT count(*) n FROM contacts').get().n,0);
+ const c=saveContact(db,{...data,emailConsent});f.drain();
+ assert.equal(db.prepare('SELECT state FROM crm_automation_jobs').get().state,'held');
+ assert.equal(communicationAllowed(db,c.id,'sms','marketing'),false);
+ const updated=saveContact(db,{...data,id:c.id,revision:c.revision,company:'Updated'});
+ assert.equal(communicationAllowed(db,c.id,'email','marketing'),true);
+ saveContact(db,{...data,id:c.id,revision:updated.revision,emailConsent:{...emailConsent,permitted:false,evidence:'Synthetic withdrawal'}});
+ assert.equal(communicationAllowed(db,c.id,'email','marketing'),false);
+ assert.deepEqual(db.prepare('SELECT permitted FROM marketing_permission_audit ORDER BY id').all().map(r=>r.permitted),[1,0]);
+});
+test('unknown stays restricted and later consent does not replay a creation trigger',t=>{
+ const f=fixture(t),db=f.db;migrateContacts(db);f.enable();
+ f.publish(f.save([{type:'send_email',templateId:f.template('marketing').id}]));
+ const email='unknown@example.invalid',data={firstName:'Test',email};
+ const c=saveContact(db,data);f.drain();
+ assert.equal(communicationAllowed(db,c.id,'email','marketing'),false);
+ const edit={...data,id:c.id,revision:c.revision,emailConsent:{address:email,permitted:true,evidence:'Synthetic form today'}};
+ assert.throws(()=>saveContact(db,{...edit,email:'new@example.invalid'}),/current email/);
+ saveContact(db,edit);f.drain();
+ assert.equal(communicationAllowed(db,c.id,'email','marketing'),true);
+ assert.equal(db.prepare('SELECT count(*) n FROM crm_automation_jobs').get().n,0);
 });
