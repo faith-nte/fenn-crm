@@ -144,3 +144,16 @@ test('workflow review excludes the six inactive entries and never enrols a conta
   assert.equal(rows.filter((r) => r.handler).length, 5);
   assert.equal(db.prepare('SELECT count(*) n FROM workflow_graphs').get().n, 0);
 });
+import { communicationAllowed } from './communication-policy.mjs';
+test('existing stop tags restrict marketing across duplicate addresses without changing service preferences', (t) => {
+  const { db } = setup(t);
+  db.exec(`INSERT INTO contacts VALUES('one','ghl1','Example','one@example.invalid','','[]',NULL);
+ INSERT INTO contacts VALUES('two','ghl2','Other','ONE@example.invalid','','[]',NULL);
+ INSERT INTO marketing_permissions VALUES('one',1,'fixture',0)`);
+  assert.equal(communicationAllowed(db, 'one', 'email', 'marketing'), true);
+  for (const tag of ['email stop', 'DND', 'Unsubscribe', 'unsubscribed']) {
+    db.prepare("UPDATE contacts SET tags=? WHERE id='two'").run(JSON.stringify([tag]));
+    assert.equal(communicationAllowed(db, 'one', 'email', 'marketing'), false);
+    assert.equal(communicationAllowed(db, 'one', 'email', 'transactional'), true);
+  }
+});

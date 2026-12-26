@@ -73,6 +73,12 @@ export function communicationAllowed(db,id,channel,category='transactional',addr
  if(category==='marketing'||category==='webcare-service'){
   if(category==='webcare-service' && (channel!=='email'||!exists(db,'marketing_email_suppressions')))return false;
   if(!exists(db,'marketing_permissions')||(category==='marketing' && db.prepare('SELECT permitted FROM marketing_permissions WHERE contact_id=?').get(id)?.permitted!==1))return false;
+  // A visible stop tag can predate the address ledger. Never use its absence as permission.
+  if(category==='marketing'&&exists(db,'contact_tag_links')&&db.prepare(`
+    SELECT 1 FROM contacts c JOIN contact_tag_links l ON l.contact_id=c.id
+    JOIN contact_tags_catalog t ON t.id=l.tag_id
+    WHERE lower(trim(c.email))=? AND lower(trim(t.name)) IN ('email stop','dnd','unsubscribe','unsubscribed') LIMIT 1
+  `).get(recipient))return false;
   if(channel==='email'&&exists(db,'marketing_email_suppressions')&&db.prepare('SELECT 1 FROM marketing_email_suppressions WHERE address_hash=?').get(hash(recipient)))return false;
   if(channel==='email'&&db.prepare('SELECT 1 FROM contacts c JOIN marketing_permissions p ON p.contact_id=c.id WHERE lower(trim(c.email))=? AND p.permitted=0').get(recipient))return false;
  }
