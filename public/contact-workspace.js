@@ -181,6 +181,26 @@ export async function mountContacts(root,api,compose){
    if(tab==='Details'){
     const form=el('form',undefined,'contact-editor'),grid=el('div',undefined,'contact-editor-grid'),fields={};for(const [k,label,type] of [['firstName','First name','text'],['lastName','Last name','text'],['email','Email address','email'],['phone','Phone number','tel'],['company','Company','text']]){const i=input(d[k],type);i.disabled=!!d.archivedAt;fields[k]=i;grid.append(field(label,i))}form.append(grid);
     if(row&&d.marketingConsent?.permitted)form.append(el('p','Changing the email address clears its marketing permission.','muted'));
+    const status=d.marketingConsent?.permitted;
+    const current=status===1?'Consent given':status===0?'Consent withdrawn':'Not recorded';
+    const consent=select([['',row?'No change — '+current:'Not recorded'],['yes','Contact gave consent'],['no','Contact withdrew consent']]);
+    consent.disabled=!!d.archivedAt;
+    if(status===0){consent.disabled=true;form.append(el("p","A previous withdrawal requires separate review before consent can be recorded again.","muted"))}
+    const proof=input(),source=field('How and when was consent given or withdrawn?',proof);
+    proof.maxLength=500;
+    proof.placeholder='For example, signup form on 20 December 2026';
+    source.hidden=true;
+    const resetDecision=()=>{
+     consent.value='';fields.email.required=false;proof.value='';proof.required=false;source.hidden=true;
+     consent.options[0].textContent=fields.email.value.trim().toLowerCase()!==String(d.email||'').trim().toLowerCase()&&status===1?'Not recorded for this address':row?'No change — '+current:'Not recorded';
+    };
+    fields.email.addEventListener('input',resetDecision);
+    consent.onchange=()=>{
+     source.hidden=!consent.value;proof.required=!!consent.value;proof.value='';
+     fields.email.required=!!consent.value;
+    };
+    form.append(el('h3','Email marketing'),field('Email marketing consent',consent),source,
+     el('p','Only record consent the contact has given for this address. Do not disturb and unsubscribe restrictions still apply.','muted'));
     const attrs=el('div');
     function attribute(key='',value=''){
      const line=el('div',undefined,'contact-controls');
@@ -210,6 +230,7 @@ export async function mountContacts(root,api,compose){
       }
       const selected=pick();
       const saved=await api('contacts',{...(row?{id:d.id,revision:d.revision}:{}),
+       ...(consent.value?{emailConsent:{address:fields.email.value,permitted:consent.value==='yes',evidence:proof.value}}:{}),
        ...Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])),customFields,
        addTags:selected.filter(id=>!original.includes(id)),removeTags:original.filter(id=>!selected.includes(id))});
       await loadLookups();await render();await profile(saved);
@@ -229,7 +250,7 @@ export async function mountContacts(root,api,compose){
       return next;
      };
      mountPreferences(pref,preferenceApi,d.id,d.preferences);
-     content.append(el('p','Marketing consent: '+(d.marketingConsent?.permitted===1?'Recorded permission':d.marketingConsent?.permitted===0?'Withdrawn':'Not recorded'),'muted'));
+     if(d.marketingConsent)content.append(el('p',current+' · Recorded '+fmt(d.marketingConsent.recorded_at),'muted'));
      showPermission();content.append(permission);
      const archive=button(d.archivedAt?'Restore contact':'Archive contact',async()=>{const a=d.archivedAt?'restore':'archive',confirmText=a.toUpperCase();if(prompt('Type '+confirmText+' to confirm')!==confirmText)return;try{await api('contact-archive',{id:d.id,revision:d.revision,action:a,confirmation:confirmText});dialog.close();picked.delete(d.id);await loadLookups();await render();notice('Contact '+(a==='restore'?'restored':'archived'))}catch(e){say(e.message,true)}});content.append(archive);
     }

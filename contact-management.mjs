@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {writeMarketingPermission} from './growth.mjs';
 import {atomic} from './store.mjs';
 import {enqueue} from './native-outbox.mjs';
 import {communicationAllowed,preferences} from './communication-policy.mjs';
@@ -140,6 +141,16 @@ export function saveContact(db,p,at=Date.now()){
   else db.prepare("INSERT INTO contacts(id,name,email,phone,tags) VALUES(?,?,?,?,'[]')").run(id,v.name,v.email,v.phone);
   db.prepare(`INSERT INTO contact_details(contact_id,first_name,last_name,company,custom_fields,created_at,updated_at,revision) VALUES(?,?,?,?,?,?,?,1)
    ON CONFLICT(contact_id) DO UPDATE SET first_name=excluded.first_name,last_name=excluded.last_name,company=excluded.company,custom_fields=excluded.custom_fields,updated_at=excluded.updated_at,revision=contact_details.revision+1`).run(id,v.firstName,v.lastName,v.company,JSON.stringify(v.custom),prior?null:at,at);
+  // Commit the decision with the contact before the outbox worker sees contact.created.
+  if(p.emailConsent!==undefined){
+   const decision=p.emailConsent;
+   if(!v.email||!decision||emailKey(decision.address)!==v.email)fail('Confirm consent for the current email address');
+   const current=db.prepare('SELECT permitted FROM marketing_permissions WHERE contact_id=?').get(id);
+   if(current?.permitted===0&&decision.permitted===true)fail('A previous withdrawal requires separate review');
+   if(typeof decision.permitted!=='boolean'||!str(decision.evidence,500))fail('Record how and when the contact gave or withdrew consent');
+   if(other.some(c=>emailKey(c.email)===v.email)&&decision.permitted)fail('Resolve the duplicate email before recording consent');
+   writeMarketingPermission(db,id,decision.permitted,decision.evidence,at);
+  }
   // Apply only the owner's changes. Preserve any unrelated workflow tags added while editing.
   const add=selectedTags(db,p.addTags??[]),remove=selectedTags(db,p.removeTags??[]);
   if(add.some(t=>remove.includes(t)))fail('Conflicting tag changes');

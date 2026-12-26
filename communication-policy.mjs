@@ -49,6 +49,8 @@ export function rememberWithdrawal(db,id,at){
 }
 export function communicationAllowed(db,id,channel,category='transactional',address){
  if(!id||!['email','sms'].includes(channel))return false;
+ // Email opt-in is never SMS marketing consent.
+ if(category==='marketing'&&channel!=='email')return false;
  if(exists(db,'contact_details')&&db.prepare('SELECT archived_at FROM contact_details WHERE contact_id=?').get(id)?.archived_at)return false;
  let p;try{p=preferences(db,id)}catch{return false}
  if(p.global||p.legacyGlobal||p[channel]||p[channel==='email'?'legacyEmail':'legacySms'])return false;
