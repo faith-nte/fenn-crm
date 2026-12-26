@@ -61,6 +61,9 @@ def start(name):
                  process.execve(process.execPath,[process.execPath,'--env-file=/run/site.env','server.mjs'],
                    {...process.env,...config,CRM_BIND:'127.0.0.1',FENN_LANDING_DATA:'/pages'});"""]
     else:
+        for key in ('FENN_NATIVE_HOSTS','FENN_VERIFIED_TARGETS','FENN_REVIEWED_CLICKS'):
+            if os.environ.get(key):
+                args += ['-e',key+'='+os.environ[key]]
         args += [IMAGE,'node','landing.mjs']
     os.execve(DOCKER,args,{'PATH':'/usr/bin:/bin','HOME':'/root'})
 

@@ -12,7 +12,7 @@ From the repository root use Node 22.23.5 or a compatible later version.
 npm ci --ignore-scripts --no-audit
 npm ci --prefix ui --ignore-scripts --no-audit
 npm run build --prefix ui
-git diff --exit-code -- public/workflow-flow.js public/workflow-flow.css public/admin.html
+git diff --exit-code -- public/workflow-flow.js public/workflow-flow.css public/funnels.js public/admin.html
 npm test
 ```
 
@@ -27,3 +27,9 @@ Rollback through the release process by reverting this UI change as a unit. Ther
 The admin theme uses workspace variables in public/styles.css. Pair text with its surface in both themes. In particular, use --ink on --surface and white on --accent. The booking and billing return pages are outside the admin theme. React renders the shared links and Lucide icons at build time from shell.mjs into public/admin.html. Include that file in the reproducible build check. No client-side framework is needed to follow a navigation link.
 
 Use Ctrl+K or Command+K to filter destinations, Enter to open the first match and Escape to close. The small-screen toolbar exposes the same list through Quick navigation. The Chromium check verifies search, both creation paths and contrast in both themes, including the trigger panel.
+
+## Funnel editor
+
+The CRM navigation opens /admin/funnels. The mounted private routes.json supplies page candidates when FENN_LANDING_DATA is configured. Page titles, text, headings and links are editable. Move blocks with the grip or arrow controls. Add a button pointing to a saved step, form, booking or email preferences. Save and open a separate preview to follow the journey. Form previews are inert, and booking and unsubscribe actions display their destinations without performing them.
+
+Rebuild public/funnels.js with the same UI build. Include it in the generated-file comparison. The editor stores revisions in funnel_drafts. This does not change the public route catalogue or publish edits. Back up the database and mounted route inventory together. Do not change the previous release's public service until matching and approval are complete.

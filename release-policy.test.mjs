@@ -9,7 +9,7 @@ const samples = [
   '.npm/cache', '.env', '.env.production', 'ops/.env.local', '.data/crm.sqlite-wal',
   'crm.sqlite', 'crm.sqlite-shm', 'crm.db', 'snapshot.sqlite3',
   'exports/contacts.csv', 'logs/service.log', 'backups/source.tar.gz',
-  'users.json', 'secrets/smtp', 'admin-password', 'db-encryption-key',
+  'users.json', 'secrets/smtp', 'booking-management-key', 'admin-password', 'db-encryption-key',
   'credentials.pem', 'deploy.key', 'node_modules/module/index.js',
   'crm.env', 'crm.env.bak', 'id_ed25519', 'id_rsa', 'crm.sqlite-journal',
   'systemd/service.env', 'runtime/session.json', 'settings.env.local'

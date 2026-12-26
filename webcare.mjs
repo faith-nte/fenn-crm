@@ -57,6 +57,15 @@ function eligible(s,p){
     s.items.data[0].price?.product===p && !!s.items.data[0].price.recurring;
 }
 
+// Opt in separately to the live read account without changing the mode of
+// invoices, subscription writes, or billing actions.
+export function webcareReader(billing,notices,env){
+  if(env.CRM_WEBCARE_READER!=='billing-notices')return billing;
+  if(!notices.configured||notices.mode!=='live'||!env.CRM_WEBCARE_ACCOUNT||
+    notices.accountId!==env.CRM_WEBCARE_ACCOUNT)return {configured:false};
+  return {configured:true,mode:'live',secret:notices.secret};
+}
+
 export function webcare(db,{env=process.env,config,mail,request=stripeTransport(config),now=Date.now}){
   migrateWebcare(db);
   const product=env.CRM_WEBCARE_PRODUCT, account=env.CRM_WEBCARE_ACCOUNT;

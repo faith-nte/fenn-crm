@@ -213,3 +213,19 @@ test('automatic graph emails recheck opt-in, including transactional templates, 
  const state=id=>db.prepare('SELECT state FROM crm_automation_jobs WHERE contact_id=?').get(id).state;
  assert.equal(state('legacy'),'held');assert.equal(state('withdraw'),'cancelled');
 });
+
+test('source DND covers permanent and observed channel restrictions independently of local controls',t=>{
+ const f=fixture(t);f.contact();
+ const apply=archive=>f.db.prepare("UPDATE contacts SET archive=? WHERE id='qa'").run(JSON.stringify(archive));
+ apply({observedRestrictions:{email:true,textMessages:false}});
+ setPreferences(f.db,'qa',{global:false,email:false,sms:false});
+ assert.equal(communicationAllowed(f.db,'qa','email'),false);
+ assert.equal(communicationAllowed(f.db,'qa','sms'),true);
+ apply({dndSettings:{Email:{status:'permanent'},SMS:{status:'inactive'}}});
+ assert.equal(communicationAllowed(f.db,'qa','email'),false);
+ assert.equal(communicationAllowed(f.db,'qa','sms'),true);
+ apply({observedRestrictions:{global:true,email:false,textMessages:false}});
+ for(const channel of ['email','sms'])assert.equal(communicationAllowed(f.db,'qa',channel),false);
+ apply({dndSettings:{Email:{status:'unknown'},SMS:true}});
+ for(const channel of ['email','sms'])assert.equal(communicationAllowed(f.db,'qa',channel),false);
+});

@@ -30,6 +30,9 @@ services:
     <<: *defaults
     command: ["node","landing.mjs"]
     environment:
+      FENN_REVIEWED_CLICKS: "${FENN_REVIEWED_CLICKS:-0}"
+      FENN_NATIVE_HOSTS: "${FENN_NATIVE_HOSTS:-}"
+      FENN_VERIFIED_TARGETS: "${FENN_VERIFIED_TARGETS:-}"
       FENN_LANDING_DATA: /pages
     volumes:
       - ${FENN_PAGES:?set FENN_PAGES}:/pages:ro

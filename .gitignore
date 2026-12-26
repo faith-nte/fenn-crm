@@ -59,3 +59,5 @@ id_ecdsa
 *.ndjson
 runtime/
 .npm/
+booking-management-key
+reviewed-clicks.json

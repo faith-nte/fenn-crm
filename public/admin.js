@@ -540,7 +540,7 @@ async function loadProfileContext(contact) {
  const d=await api('contacts/'+encodeURIComponent(contact.id));
  history.textContent=(Number.isFinite(d.conversations)?d.conversations:'Unknown')+' conversations';
  activity.textContent=(Array.isArray(d.notes)?d.notes.length:0)+' notes · '+(Array.isArray(d.tasks)?d.tasks.length:0)+' tasks';
- if(d.dnd||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
+ if(d.dnd||d.preferences.providerBlock||d.preferences.global||d.preferences.legacyGlobal||d.preferences.email||d.preferences.legacyEmail) activity.textContent+=' · Do not disturb';
  tags.replaceChildren();
  if(!d.tags.length)tags.textContent='No tags';
  for(const t of d.tags){const span=document.createElement('span');span.className='profile-tag';span.textContent=t;tags.append(span)}
@@ -685,7 +685,92 @@ async function stripeBillingPage(){
  const pretty=s=>String(s||'unknown').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  const labelKind=k=>k==='invoice'?'Invoice':'Subscription';
  const check=async()=>{try{connection=await api('billing/status');el('billing-connection').textContent=connection.connected?'Connected · '+connection.mode.toUpperCase()+' mode':'Not connected · '+connection.mode.toUpperCase()+' mode';el('billing-connection-help').textContent=connection.connected?(connection.mode==='test'?'Test mode: use synthetic recipients only. No real payments.':'Live mode: actions affect your Stripe account. Review recipient and amount before confirming.')+(connection.webhookConfigured?' Webhook secret configured.':' Automatic webhook reconciliation not configured; use Refresh.'):'Local drafts are available. A server-side Stripe key is required before creating Stripe invoices or checkout links.';render()}catch(e){status('billing-list-status',e.message,true)}};
- const load=async()=>{try{records=await api('billing/records');render();}catch(e){status('billing-list-status',e.message,true)}};
+ let events=[];
+ const agenda=make('section',undefined,'billing-panel');
+ agenda.append(make('h3','Upcoming payments calendar'),make('p','Invoice send times and first subscription payments · UK time. Save a draft, then choose when to bill.','muted'));
+ const entries=make('div'),feedback=make('p');
+ feedback.setAttribute('role','status');
+ agenda.append(entries,feedback);
+ el('billing-metrics').after(agenda);
+ const uk=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/London',dateStyle:'short',timeStyle:'short'});
+ const local=ms=>uk.format(ms).replace(' ','T');
+ function timeValue(value){
+   const utc=Date.parse(value+'Z');
+   const matches=[utc,utc-3600000].filter(t=>Number.isFinite(t)&&local(t)===value);
+   if(matches.length!==1)throw Error('Choose an unambiguous UK time outside the clock change.');
+   return matches[0];
+ }
+ function button(label,fn){
+   const b=make('button',label,'outline');b.type='button';b.onclick=fn;return b;
+ }
+ function controls(r,area,edit=false){
+   const invoice=r.kind==='invoice',email=r.email||r.contact_email;
+   const summary=[r.mode.toUpperCase(),r.name||r.contact_name,email,r.description,
+     currency(r.amount_minor)+(invoice?' due in '+r.days_due+' days':' per '+r.period)].join(' · ');
+   const form=make('form',undefined,'billing-actions');form.hidden=true;
+   const label=make('label',invoice?'Send invoice (UK time)':'Subscription start (UK time)');
+   const when=make('input');when.type='datetime-local';when.required=true;
+   if(edit)when.value=local(r.due);
+   label.append(when);form.append(label);
+   const fields={};
+   if(edit&&invoice){
+     for(const [key,title,value,attrs] of [
+       ['description','Service',r.description,{maxLength:200}],
+       ['amount','Amount (£)',r.amount_minor/100,{type:'number',min:0.5,max:999999.99,step:0.01}],
+       ['days','Payment due (days)',r.days_due,{type:'number',min:1,max:90}]
+     ]){
+       const field=make('label',title);
+       fields[key]=Object.assign(make('input'),attrs,{required:true,value});
+       field.append(fields[key]);form.append(field);
+     }
+   }
+   const consent=make('input');consent.type='checkbox';consent.required=!invoice;
+   if(!invoice){
+     const approval=make('label',' I confirm the customer authorised recurring charges to their default payment method.');
+     approval.prepend(consent);form.append(approval);
+   }
+   const message=make('span');message.setAttribute('role','status');
+   async function submit(operation){
+     try{
+       const due=operation==='schedule'?timeValue(when.value):undefined;
+       const action=operation==='cancel'?'Cancel this schedule?':(invoice?'Finalise and queue invoice email':'Start recurring card payments')+
+         (due?' on '+local(due).replace('T',' ')+' UK time':' now')+'?';
+       const terms=edit&&invoice&&operation==='schedule'?{description:fields.description.value,
+         amountMinor:Math.round(Number(fields.amount.value)*100),daysDue:Number(fields.days.value)}:undefined;
+       const updated=terms?'\nNew terms · '+terms.description+' · '+currency(terms.amountMinor)+' due in '+terms.daysDue+' days':'';
+       if(!window.confirm(action+'\n'+summary+updated+(r.mode==='test'?'\nTest mode. No real payment or email.':'')))return;
+       await api('billing/calendar',{id:r.id,email,revision:r.revision||0,operation,confirmation:operation,due,terms,authorised:consent.checked});
+       feedback.textContent=operation==='cancel'?'Schedule cancelled.':operation==='now'?'Queued for processing. Check Automation for email status.':'Schedule saved.';
+       await load();
+     }catch(e){message.textContent=e.message}
+   }
+   if(invoice&&!edit)area.append(button('Send now',()=>submit('now')));
+   area.append(button(edit?'Edit schedule':invoice?'Schedule for later':'Set start date',()=>{form.hidden=!form.hidden}));
+   if(edit)area.append(button('Cancel schedule',()=>submit('cancel')));
+   const save=button(edit?'Save changes':'Schedule');save.type='submit';
+   form.append(save);
+   form.onsubmit=e=>{e.preventDefault();submit('schedule')};
+   area.append(form,message);
+ }
+ function calendar(){
+   entries.replaceChildren();
+   let day='';
+   for(const r of events){
+     const [date,time]=local(r.due).split('T');
+     if(day!==date){
+       day=date;
+       entries.append(make('h4',new Date(r.due).toLocaleDateString('en-GB',{dateStyle:'full',timeZone:'Europe/London'})));
+     }
+     const item=make('article',undefined,'billing-record');
+     item.append(make('strong',time+' · '+r.name+' · '+currency(r.amount_minor)+(r.period?' / '+r.period:'')),
+       make('p',[r.description,r.mode.toUpperCase(),pretty(r.state),r.note].filter(Boolean).join(' · '),'muted'));
+     if(r.state==='scheduled')controls(r,item,true);
+     entries.append(item);
+   }
+   if(!events.length)entries.append(make('p','No upcoming billing events.','muted'));
+ }
+ agenda.prepend(button('Refresh calendar',()=>load()));
+ const load=async()=>{try{[records,events]=await Promise.all([api('billing/records'),api('billing/calendar')]);calendar();render();}catch(e){status('billing-list-status',e.message,true)}};
  const search=async()=>{const mine=++seq;try{const d=await api('contacts?'+new URLSearchParams({q:el('billing-search').value,offset:0}));if(mine!==seq)return;const target=el('billing-contact'),previous=target.value;target.replaceChildren(new Option('Choose contact',''));for(const c of d.contacts)if(c.email)target.add(new Option(c.name+' · '+c.email,c.id));if([...target.options].some(o=>o.value===previous))target.value=previous}catch(e){status('billing-form-status',e.message,true)}};
  const change=()=>{const isInvoice=el('billing-kind').value==='invoice';el('billing-due-label').hidden=!isInvoice;el('billing-due').disabled=!isInvoice;el('billing-period-label').hidden=isInvoice;el('billing-period').disabled=isInvoice;};
  function render(){
@@ -697,9 +782,12 @@ async function stripeBillingPage(){
   for(const r of records.filter(r=>filter==='all'||r.kind===filter)){
    const box=make('article',undefined,'billing-record');const top=make('div',undefined,'billing-record-top'),title=make('div');title.append(make('strong',r.description),make('span',r.contact_name+' · '+labelKind(r.kind)+' · '+r.mode.toUpperCase(),'muted'));top.append(title,make('strong',currency(r.amount_minor)+(r.kind==='subscription'?' / '+r.period:''),'billing-record-amount'));box.append(top);
    const badge=make('span',pretty(r.status),'billing-state');box.append(badge);const actions=make('div',undefined,'billing-actions');
+   const event=events.find(item=>item.id===r.id);
+   if(event){badge.textContent=pretty(event.state);area.append(box);continue}
    const enabled=connection.connected&&connection.mode===r.mode;
+   if(r.status==='local_draft'&&enabled)controls(r,actions);
    const add=(label,operation,description)=>{const b=make('button',label,'outline');b.type='button';b.disabled=!enabled;b.addEventListener('click',async()=>{if(operation!=='refresh'&&!window.confirm(description+'\n\n'+r.contact_name+' ('+r.contact_email+') · '+currency(r.amount_minor)+' · '+r.mode.toUpperCase()+' mode. Continue?'))return;b.disabled=true;try{await api('billing/action',{id:r.id,operation,confirmation:operation});status('billing-list-status','Billing record updated.');await load()}catch(e){status('billing-list-status',e.message,true)}finally{b.disabled=!enabled}});actions.append(b)};
-   if(!r.provider_id||r.status==='preparing_invoice')add(r.kind==='invoice'?'Create Stripe draft':'Create checkout link','prepare',r.kind==='invoice'?'Create a draft invoice in Stripe. Nothing is sent.':'Create a hosted subscription checkout link. An enabled billing workflow can queue the invitation.');
+   if(r.status!=='cancelled'&&(!r.provider_id||r.status==='preparing_invoice'))add(r.kind==='invoice'?'Create Stripe draft':'Create checkout link','prepare',r.kind==='invoice'?'Create a draft invoice in Stripe. Nothing is sent.':'Create a hosted subscription checkout link. An enabled billing workflow can queue the invitation.');
    if(r.kind==='invoice'&&r.status==='stripe_draft')add('Finalise invoice','finalize','Finalise this invoice in Stripe so it can be paid. An enabled billing workflow can queue the invoice email.');
    if(r.provider_id)add('Refresh status','refresh','');
    if(r.kind==='subscription'&&r.subscription_id){
@@ -713,7 +801,7 @@ async function stripeBillingPage(){
   if(!area.children.length)area.append(make('p','No billing records yet. Save a draft to get started.','muted billing-empty'));
  }
  el('billing-kind').addEventListener('change',change);el('billing-search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,250)});el('billing-filter').addEventListener('change',render);el('billing-check').addEventListener('click',check);
- el('billing-draft').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('billing/draft',{id:draftId,kind:el('billing-kind').value,contactId:el('billing-contact').value,description:el('billing-description').value,amountMinor:Math.round(Number(el('billing-amount').value)*100),daysDue:Number(el('billing-due').value),period:el('billing-period').value,templateId:el('billing-template').value});draftId=crypto.randomUUID();e.target.reset();change();status('billing-form-status','Draft saved. No payment or email was sent.');await load();await search()}catch(e){status('billing-form-status',e.message,true)}finally{b.disabled=false}});
+ el('billing-draft').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;try{await api('billing/draft',{id:draftId,kind:el('billing-kind').value,contactId:el('billing-contact').value,description:el('billing-description').value,amountMinor:Math.round(Number(el('billing-amount').value)*100),daysDue:Number(el('billing-due').value),period:el('billing-period').value,templateId:el('billing-template').value});draftId=crypto.randomUUID();e.target.reset();change();status('billing-form-status','Draft saved. Choose a send or start date under Billing records. No payment or email was sent.');await load();await search()}catch(e){status('billing-form-status',e.message,true)}finally{b.disabled=false}});
  change();await Promise.all([check(),load(),search(),loadBillingTemplates()]);
 }
 
@@ -1006,6 +1094,33 @@ async function marketingPage(){
  };
  filter.onchange=()=>{folderForm.hidden=true;load(filter.value).catch(e=>report(e))};
  el('template-search').oninput=render;
+ let originals=[];
+ async function sourceLibrary(upload){
+  const load=el('source-load');load.disabled=true;
+  try{
+   let file;
+   if(upload){
+    const selected=el('source-file').files[0];
+    if(!selected||selected.size>4194304)throw Error('Select a review file up to 4 MiB.');
+    file=JSON.parse(await selected.text());
+    if(file?.format!=='fenn.template-review.v1')throw Error('Choose a Fenn template review file.');
+   }
+   originals=await api('marketing/source-templates',file);
+   el('source-select').replaceChildren(...originals.map((r,i)=>new Option(r.folder+' / '+r.name,i)));
+   el('source-open').disabled=!originals.length;
+   status('source-status',originals.length+' source templates in review.');
+  }catch(e){report(e,'source-status')}finally{load.disabled=false}
+ }
+ el('source-review').ontoggle=e=>{if(e.target.open)sourceLibrary(false)};
+ el('source-load').onclick=()=>sourceLibrary(true);
+ el('source-open').onclick=async()=>{
+  const row=originals[el('source-select').value];if(!row||!guard())return;
+  await edit(null);
+  el('template-name').value=row.name;
+  el('template-body').value=row.body.replaceAll('{{contact.first_name}}','{{name}}').replaceAll('{{contact.name}}','{{full_name}}');
+  dirty=true;status('template-status','Add a subject and check all variables, links and wording before saving.');
+  el('template-subject').focus();
+ };
  el('template-new').onclick=()=>{if(guard()){edit(null);el('template-name').focus()}};
  form.oninput=()=>{dirty=true};
  for(const id of ['template-subject','template-body'])el(id).onfocus=e=>{field=e.target};

@@ -1,6 +1,14 @@
+import {workflowReview} from './published-workflows.mjs';
+import {templateInbox} from './service-import.mjs';
+import {studio} from './funnel-studio.mjs';
+import {assetStore} from './form-assets.mjs';
+import {nativeForms} from './native-forms.mjs';
+import {services,serviceBooking,bookingAliases} from './booking-profiles.mjs';
 import {catalog} from './landing.mjs';
-import {webcare} from './webcare.mjs';
+import {billingCalendar} from './billing-calendar.mjs';
+import {webcare,webcareReader} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
+import {unsubscribe,feedbackAuthorised,applyFeedback} from './marketing-unsubscribe.mjs';
 import {migrateContacts,contactList,contactDetail,saveContact,archiveContact,listTags,tagAction} from './contact-management.mjs';
 import {markConversationRead} from './conversations.mjs';
 import {statistics} from './marketing-stats.mjs';
@@ -47,6 +55,7 @@ if (bind !== '127.0.0.1' && (demo || !origin.startsWith('https://') || !process.
 }
 if (demo && !process.env.CRM_DATA_DIR) throw new Error('Demo mode needs a separate CRM_DATA_DIR for test contacts and bookings.');
 const db = openStore();
+const funnels=studio(db,process.env.FENN_LANDING_DATA);
 migrateGrowth(db);
 migrateBilling(db);
 const billingConfig=stripeConfig();
@@ -79,7 +88,8 @@ migrateCampaigns(db);
 migratePreferences(db);
 migrateGraphs(db);
 migrateContacts(db);
-const care=webcare(db,{config:billingConfig,mail:smtp,env:demo?{}:process.env});
+const noticeLiveConfig=billingNoticeConfig();
+const care=webcare(db,{config:webcareReader(billingConfig,noticeLiveConfig,demo?{}:process.env),mail:smtp,env:demo?{}:process.env});
 if(!demo){
   const tickCare=()=>care.tick().catch(()=>console.warn('Webcare verification failed. Check Stripe and handover configuration.'));
   tickCare();
@@ -91,10 +101,17 @@ function processEvents(){
 }
 processEvents();
 setInterval(processEvents,2000).unref();
-const noticeLiveConfig=billingNoticeConfig();
 const billingNotices=billingNotificationService(db,{config:billingConfig,live:noticeLiveConfig,mail:smtp});
+const calendarBilling=billingCalendar(db,{
+  billing,config:billingConfig,notices:{...billingNotices,accountId:noticeLiveConfig.accountId},
+  enabled:!demo&&(billingConfig.mode==='test'||process.env.CRM_ENABLE_BILLING_CALENDAR==='1'),
+  chargeEnabled:billingConfig.mode==='test'||process.env.STRIPE_ENABLE_SUBSCRIPTION_WRITES==='1',
+  allowed:(id,email)=>communicationAllowed(db,id,'email','transactional',email)
+});
+if(!demo)setInterval(()=>calendarBilling.tick().catch(()=>console.warn('Check billing calendar')),15000).unref();
 if(!demo)setInterval(()=>billingNotices.tick().catch(()=>console.warn('Billing notification worker failed; will retry')),30000).unref();
 async function verifyNotificationBooking(b) {
+  if (db.prepare("SELECT 1 FROM booking_changes WHERE booking_id=?").get(b.id)) throw new Error("Booking change pending");
   const id=createHash('sha256').update('fenn-booking:'+b.id).digest('hex');
   const event=await google.getEvent(b.calendar,id);
   return Boolean(event && event.status!=='cancelled' && event.extendedProperties?.private?.fennCrmBookingId===b.id && Date.parse(event.start?.dateTime)===b.starts && Date.parse(event.end?.dateTime)===b.ends && event.attendees?.some(a=>a.email?.toLowerCase()===b.email.toLowerCase() && a.responseStatus!=='declined'));
@@ -113,7 +130,12 @@ let crmAutomationRunning=false;
 async function crmAutomationTick(){if(crmAutomationRunning)return;crmAutomationRunning=true;try{try{runCampaigns(db)}catch{console.warn('Campaign scheduling unavailable')}await runCrmAutomation(db,crmAutomationOptions)}catch{console.warn('CRM automation worker failed; will retry')}finally{crmAutomationRunning=false}}
 setInterval(crmAutomationTick,demo?2000:30000).unref();
 
-const bookings = bookingService(db, google, { demo });
+const bookingManagement = demo || process.env.CRM_BOOKING_MANAGEMENT === '1';
+const bookings = bookingService(db, google, { demo, origin,
+  managementKey: bookingManagement ? localSecret('booking-management-key') : null });
+const profiles=JSON.parse(process.env.CRM_BOOKING_PROFILES||'{}');
+if(!profiles||Array.isArray(profiles)||typeof profiles!=='object')throw Error('Invalid booking profiles');
+const profile=url=>serviceBooking(url.searchParams.get('service'),getSchedule(),getConnection(),profiles,demo);
 const getSchedule = () => setting(db, 'schedule', { ...defaultSchedule, enabled: demo });
 const getConnection = () => setting(db, 'googleCalendars');
 const attempts = new Map();
@@ -183,6 +205,11 @@ function redirect(response, target) { response.writeHead(302, { Location:target 
 const protectedPath = (path) => path === '/admin' || path.startsWith('/admin/');
 const bookingPaths = new Set(['/book', '/book/' + slug, '/widget/bookings/' + slug]);
 
+const formsHandler=nativeForms(db,{origin,demo,assets:demo?null:assetStore(db,process.env),enabled:process.env.CRM_PUBLIC_FORMS,limit:maxAttempts,
+  bookingReady:name=>{
+    const {schedule,connection}=serviceBooking(name,getSchedule(),getConnection(),profiles);
+    return schedule.enabled&&Boolean(connection)&&google.connected();
+  }});
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control','no-store');
   response.setHeader('X-Content-Type-Options','nosniff');
@@ -192,10 +219,41 @@ const server = createServer(async (request, response) => {
   const path = url.pathname;
   const method = request.method;
   try {
+    if(path==='/unsubscribe')return await unsubscribe(db,url,request,response,maxAttempts);
     if (protectedPath(path) && !await auth(request, response)) return;
+    if(path==='/form-assets.js'&&method==='GET')return staticFile(response,'form-assets.js','text/javascript; charset=utf-8');
+    if(path==='/forms.css'&&method==='GET')return staticFile(response,'forms.css','text/css; charset=utf-8');
+    if(path==='/admin/forms'||path.startsWith('/admin/forms/')||path.startsWith('/forms/'))return await formsHandler(request,response,url);
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
+    }
+    if(method==='GET'){
+      if(path==='/admin/funnels/preview'){
+        const html=funnels.preview(url.searchParams.get('key'));
+        return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+      }
+      if(path==='/admin/funnels')return staticFile(response,'funnels.html','text/html; charset=utf-8');
+      if(path==='/admin/funnels.js')return staticFile(response,'funnels.js','text/javascript; charset=utf-8');
+      if(path==='/admin/funnels.css')return staticFile(response,'funnels.css','text/css; charset=utf-8');
+      if(path==='/admin/api/automation/source-review')return json(response,workflowReview(db));
+      if(path==='/admin/api/funnels')return json(response,funnels.list());
+    }
+    if(path==='/admin/api/funnels'&&method==='POST'){
+      if(request.headers.origin!==origin)throw new BookingError(403,'Open the editor on this site.');
+      return json(response,funnels.save(await input(request,131072)));
+    }
+    if(path==='/admin/api/marketing/source-templates'){
+      if(method==='GET')return json(response,templateInbox(db));
+      if(method!=='POST'||request.headers.origin!==origin)throw new BookingError(403,'Open on this site.');
+      const bundle=await input(request,4194304);
+      try{return json(response,templateInbox(db,bundle))}catch{throw new BookingError(400,'Invalid import or conflicting source template. No changes were made.')}
+    }
+    if(path==='/smtp/brevo'&&method==='POST'){
+      if(demo||!feedbackAuthorised(request.headers.authorization,process.env.CRM_BREVO_FEEDBACK_KEY))
+        throw new BookingError(403,'Event rejected.');
+      if(!applyFeedback(db,await input(request,262144)))throw new BookingError(400,'Invalid feedback.');
+      return json(response,{ok:true});
     }
     if(path==='/smtp/postmark'&&method==='POST'){
       try{postmarkEvent(db,request.headers.authorization,await input(request,262144))}
@@ -274,6 +332,7 @@ const server = createServer(async (request, response) => {
       if(path==='/admin/api/automation/crm-job-review'){try{return json(response,crmJobReview(db,url.searchParams.get('id')))}catch{throw new BookingError(404,'Email job not found')}}
 
       if(path==='/admin/api/automation/history')return json(response,automationHistory(db));
+      if(path==='/admin/api/billing/calendar')return json(response,calendarBilling.list());
       if(path==='/admin/api/billing/records')return json(response,billing.list());
 
       if(path==='/admin/api/growth/opportunities')return json(response,listOpportunities(db));
@@ -285,6 +344,11 @@ const server = createServer(async (request, response) => {
       if (path === '/') return redirect(response, '/admin/');
       if (path === '/admin') return redirect(response, '/admin/');
       if (['/admin/','/admin/developer','/admin/calendar','/admin/conversations','/admin/payments','/admin/pipeline','/admin/marketing','/admin/automation'].includes(path)) return staticFile(response, 'admin.html','text/html; charset=utf-8');
+      if(path==='/admin/landing-candidate'&&process.env.FENN_LANDING_DATA){
+        const html=catalog(process.env.FENN_LANDING_DATA).candidate(url.searchParams.get('host'),url.searchParams.get('path'));
+        if(!html)throw new BookingError(404,'Route needs review.');
+        return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+      }
       if (path === '/admin/landing-pages'||path.startsWith('/admin/landing-pages/')) {
         if (!process.env.FENN_LANDING_DATA) {
           if (landingPages.protocol==='https:') return redirect(response, landingPages.href);
@@ -298,7 +362,7 @@ const server = createServer(async (request, response) => {
         if(key)response.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
         return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
       }
-      if (bookingPaths.has(path)) return staticFile(response, 'booking.html','text/html; charset=utf-8');
+      if (bookingPaths.has(path)||(/^\/(?:book|widget\/bookings)\/[^/]+$/.test(path)&&(services.has(path.split('/').at(-1))||bookingAliases.has(path.split('/').at(-1))))) return staticFile(response, 'booking.html','text/html; charset=utf-8');
       if (path === '/health') return json(response, { ok:true });
       if (['/styles.css','/booking.js','/admin.js','/workflow-builder.js','/workflow-builder.css','/workflow-flow.js','/workflow-flow.css','/marketing-stats.js','/marketing-campaigns.js','/contact-workspace.js'].includes(path)) return staticFile(response, path.slice(1), path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
 
@@ -352,13 +416,13 @@ const server = createServer(async (request, response) => {
         try{return json(response,contactDetail(db,decodeURIComponent(path.split('/').at(-1))))}catch(e){throw new BookingError(404,'Contact not found or profile unavailable')}
       }
       if (path === '/api/booking') {
-        const schedule = getSchedule();
-        const ready = schedule.enabled && (demo || (google.connected() && Boolean(getConnection())));
+        const {schedule,connection} = profile(url);
+        const ready = schedule.enabled && (demo || (google.connected() && Boolean(connection)));
         return json(response, { title:schedule.title, timeZone:schedule.timezone,
           duration:schedule.duration, days:ready ? bookingDays(schedule) : [], ready, demo });
       }
       if (path === '/api/availability') {
-        const schedule = getSchedule(), connection = getConnection();
+        const {schedule,connection} = profile(url);
         if (!schedule.enabled || (!demo && (!google.connected() || !connection))) {
           throw new BookingError(503, 'Online booking is currently unavailable.');
         }
@@ -452,6 +516,12 @@ const server = createServer(async (request, response) => {
           throw new Error('Invalid subscription editor operation.');
         }catch(e){throw new BookingError(400,e.message);}
       }
+      if(path==='/admin/api/billing/calendar'){
+        if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
+        const payload=await input(request);
+        try{return json(response,await calendarBilling.change(payload))}
+        catch(e){throw new BookingError(400,e.message)}
+      }
       if(path==='/admin/api/billing/draft'||path==='/admin/api/billing/action'){
         if(!request.headers.origin)throw new BookingError(403,'Open billing from the CRM itself.');
         const payload=await input(request);
@@ -521,9 +591,15 @@ const server = createServer(async (request, response) => {
         saveSetting(db, 'googleCalendars', connection);
         return json(response, connection);
       }
+      if (path === '/api/bookings/manage' && bookingManagement) {
+        maxAttempts(request);
+        if (request.headers.origin !== origin) throw new BookingError(403,'Use the booking page.');
+        const {schedule,connection}=profile(url);
+        return json(response, await bookings.manage(await input(request),schedule,connection));
+      }
       if (path === '/api/bookings') {
         maxAttempts(request);
-        const schedule = getSchedule(), connection = getConnection();
+        const {schedule,connection} = profile(url);
         if (!schedule.enabled || (!demo && (!google.connected() || !connection))) {
           throw new BookingError(503, 'Online booking is currently unavailable.');
         }

@@ -16,7 +16,7 @@ function fixture(t){
   db.exec(`CREATE TABLE gmail_delivery(request_id TEXT);
     CREATE TABLE contacts(id TEXT PRIMARY KEY,email,archive,phone);
     INSERT INTO contacts VALUES('owner','owner@example.invalid',null,''),('person','person@example.invalid',null,'');
-    CREATE TABLE marketing_permissions(contact_id,permitted,recorded_at);`);
+    CREATE TABLE marketing_permissions(contact_id,permitted,recorded_at,evidence);`);
   migratePreferences(db);
   const env={CRM_SMTP_KEY:randomBytes(32).toString('base64'),CRM_SMTP_HOSTS:settings.host+',other.example.invalid',
     CRM_SMTP_ENABLED:'1',CRM_SMTP_TEST:'1',CRM_SMTP_OWNER:'owner@example.invalid',
@@ -98,10 +98,12 @@ test('only a verified, enabled and explicitly confirmed owner test can unlock au
   env.CRM_SMTP_ENABLED='1';
   await assert.rejects(smtp.send({...message,expectedRecipient:'other@example.invalid'}));
   await assert.rejects(smtp.send({...message,category:'marketing'}));
-  db.exec("INSERT INTO marketing_permissions VALUES('person',1,1)");
+  db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'opt-in')");
   setPreferences(db,'person',{global:false,email:true,sms:false});
   await assert.rejects(smtp.send(message));
   setPreferences(db,'person',{global:false,email:false,sms:false});
+  await assert.rejects(smtp.send({...message,category:'marketing'}),/unsubscribe/);
+  env.CRM_URL='https://crm.example.com';env.CRM_UNSUBSCRIBE_VERIFIED='1';
   await smtp.send({...message,category:'marketing'});
   assert.equal(calls.length,2);
 });
@@ -147,4 +149,114 @@ test('authentication failure stops further automated attempts and hides provider
   assert.match(smtp.status().connection,/authentication/);
   await assert.rejects(smtp.send(message),/blocked/);
   assert.equal(calls.length,2);
+});
+import {unsubscribe} from './marketing-unsubscribe.mjs';
+import {Readable} from 'node:stream';
+test('marketing unsubscribe is scanner safe, durable and address scoped',async t=>{
+  const {smtp,activate,calls,env,db,start}=fixture(t);
+  await activate();
+  env.CRM_URL='https://crm.example.com';
+  env.CRM_UNSUBSCRIBE_VERIFIED='1';
+  db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'opt-in')");
+  await smtp.send({...message,category:'marketing'});
+  const mail=calls.at(-1),url=new URL(mail.headers['List-Unsubscribe'].slice(1,-1));
+  assert.equal(mail.headers['List-Unsubscribe-Post'],'List-Unsubscribe=One-Click');
+  assert.ok(mail.text.includes(url.href));
+  assert.ok(!url.href.includes('person'));
+  const post=async(method,link=url,body='List-Unsubscribe=One-Click')=>{
+    const req=Object.assign(Readable.from([Buffer.from(body)]),{method,headers:{'content-type':'application/x-www-form-urlencoded'}});
+    let status;
+    await unsubscribe(db,link,req,{writeHead(n){status=n},end(){}});
+    return status;
+  };
+  assert.equal(await post('GET'),200);
+  assert.equal(await post('POST',url,'invalid'),400);
+  assert.equal(await post('POST',new URL('https://crm.example.com/unsubscribe?t='+'0'.repeat(64))),400);
+  assert.equal(db.prepare('SELECT permitted FROM marketing_permissions').get().permitted,1);
+  assert.equal(await post('POST'),200);
+  assert.equal(await post('POST'),200);
+  assert.equal(db.prepare('SELECT permitted FROM marketing_permissions').get().permitted,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM marketing_email_suppressions').get().n,1);
+  await assert.rejects(start().send({...message,requestId:'later',category:'marketing'}),/policy/);
+  await smtp.send({...message,requestId:'service'});
+  assert.ok(!calls.at(-1).headers['List-Unsubscribe']);
+});
+
+test('older links require explicit entry, preserve DND and avoid disclosing membership',async t=>{
+ const {db,calls}=fixture(t);
+ db.exec("INSERT INTO contacts VALUES('second','PERSON@example.invalid',null,'');INSERT INTO marketing_permissions VALUES('person',1,1,'yes'),('second',1,1,'yes'),('owner',1,1,'yes')");
+ setPreferences(db,'person',{email:true,sms:true,global:false});
+ const url=new URL('https://crm.example.com/unsubscribe');
+ const run=async(method,body='',origin=url.origin,link=url)=>{
+   const req=Object.assign(Readable.from([Buffer.from(body)]),{method,headers:{origin,'content-type':'application/x-www-form-urlencoded'}});
+   let status,html;
+   await unsubscribe(db,link,req,{writeHead(n){status=n},end(v){html=v}});
+   return {status,html};
+ };
+ const body='address=Person%40example.invalid';
+ assert.match((await run('GET','',url.origin,new URL(url+'?email=ignored'))).html,/Email address/);
+ assert.equal((await run('POST',body,'https://external.invalid')).status,403);
+ for(const v of ['address=bad',body+'&'+body,body+'&other=1','address=first%40example.invalid%0Asecond%40example.invalid'])assert.equal((await run('POST',v)).status,400);
+ assert.equal((await run('POST',body+'x'.repeat(4096))).status,413);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,0);
+ const a=await run('POST',body);
+ assert.equal(a.status,200);
+ assert.deepEqual(a,await run('POST',body));
+ assert.deepEqual(a,await run('POST','address=unknown%40example.invalid'));
+ assert.doesNotMatch(a.html,/example.invalid/);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,2);
+ assert.deepEqual(db.prepare('select contact_id from marketing_permissions where permitted=1').all().map(x=>x.contact_id),['owner']);
+ assert.equal(db.prepare('select email_dnd+sms_dnd n from contact_preferences').get().n,2);
+ assert.equal(calls.length,0);
+});
+
+test('link cannot withdraw permission from a replacement address or handle ambiguous tokens',async t=>{
+ const {db,smtp,activate,env,calls}=fixture(t);
+ await activate();
+ env.CRM_URL='https://crm.example.com';env.CRM_UNSUBSCRIBE_VERIFIED='1';
+ db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'yes')");
+ await smtp.send({...message,category:'marketing'});
+ const link=new URL(calls.at(-1).headers['List-Unsubscribe'].slice(1,-1));
+ db.exec("UPDATE contacts SET email='changed@example.invalid' WHERE id='person';INSERT INTO marketing_permissions VALUES('person',1,2,'new')");
+ const post=async url=>{
+   const form=new FormData();form.set('List-Unsubscribe','One-Click');
+   const response=new Response(form);
+   const req=Object.assign(Readable.from([Buffer.from(await response.arrayBuffer())]),{method:'POST',headers:{'content-type':response.headers.get('content-type')}});
+   let status;
+   await unsubscribe(db,url,req,{writeHead(n){status=n},end(){}});
+   return status;
+ };
+ assert.equal(await post(new URL(link+'&t=again')),400);
+ assert.equal(await post(link),200);
+ assert.equal(db.prepare('select permitted from marketing_permissions').get().permitted,1);
+ assert.equal(db.prepare('select count(*) n from marketing_email_suppressions').get().n,1);
+});
+
+import {applyFeedback,feedbackAuthorised} from './marketing-unsubscribe.mjs';
+import {communicationAllowed} from './communication-policy.mjs';
+test('provider authentication, permanent bounces, spam and opt-outs are scoped and idempotent',t=>{
+ const {db,calls}=fixture(t);
+ const key=randomBytes(32).toString('hex');
+ assert.ok(feedbackAuthorised('Bearer '+key,key));
+ for(const h of [undefined,'Bearer nope','Basic '+key])assert.equal(feedbackAuthorised(h,key),false);
+ assert.equal(feedbackAuthorised('Bearer short','short'),false);
+ const event={event:'hard_bounce',email:'PERSON@example.invalid','message-id':'synthetic-id'};
+ db.exec("INSERT INTO marketing_permissions VALUES('person',1,1,'yes')");
+ assert.equal(applyFeedback(db,[event,{}]),false);
+ assert.equal(applyFeedback(db,{...event,event:'soft_bounce'}),true);
+ assert.ok(communicationAllowed(db,'person','email','marketing'));
+ assert.equal(applyFeedback(db,{...event,event:'unsubscribed'}),true);
+ assert.equal(communicationAllowed(db,'person','email','marketing'),false);
+ assert.ok(communicationAllowed(db,'person','email'));
+ assert.equal(applyFeedback(db,[event,event]),true);
+ assert.equal(communicationAllowed(db,'person','email'),false);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM email_feedback').get().n,2);
+ assert.ok(communicationAllowed(db,'owner','email'));
+ db.exec("UPDATE contacts SET email='another@example.invalid' WHERE id='person';UPDATE contacts SET email='person@example.invalid' WHERE id='owner'");
+ assert.ok(communicationAllowed(db,'person','email'));
+ assert.equal(communicationAllowed(db,'owner','email'),false);
+ assert.ok(applyFeedback(db,{...event,event:'spam',email:'another@example.invalid'}));
+ assert.equal(communicationAllowed(db,'person','email'),false);
+ assert.equal(calls.length,0);
+ assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM email_feedback').all()),/example.invalid|synthetic-id/);
 });
