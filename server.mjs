@@ -1,3 +1,7 @@
+import {workflowReview} from './published-workflows.mjs';
+import {templateInbox} from './service-import.mjs';
+import {studio} from './funnel-studio.mjs';
+import {formPreview} from './native-forms.mjs';
 import {catalog} from './landing.mjs';
 import {webcare} from './webcare.mjs';
 import {smtpService,SmtpError,postmarkEvent} from './smtp.mjs';
@@ -47,6 +51,7 @@ if (bind !== '127.0.0.1' && (demo || !origin.startsWith('https://') || !process.
 }
 if (demo && !process.env.CRM_DATA_DIR) throw new Error('Demo mode needs a separate CRM_DATA_DIR for test contacts and bookings.');
 const db = openStore();
+const funnels=studio(db,process.env.FENN_LANDING_DATA);
 migrateGrowth(db);
 migrateBilling(db);
 const billingConfig=stripeConfig();
@@ -196,6 +201,32 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && request.headers.origin && request.headers.origin !== origin &&
       !(bind === '127.0.0.1' && request.headers.origin === `http://127.0.0.1:${port}`)) {
       throw new BookingError(403, 'Open the form from the CRM’s own address.');
+    }
+    if(method==='GET'&&path==='/admin/forms.css')return staticFile(response,'forms.css','text/css; charset=utf-8');
+    if(method==='GET'&&(path==='/admin/forms'||path.startsWith('/admin/forms/'))){
+      const html=formPreview(path);
+      return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+    }
+    if(method==='GET'){
+      if(path==='/admin/funnels/preview'){
+        const html=funnels.preview(url.searchParams.get('key'));
+        return response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+      }
+      if(path==='/admin/funnels')return staticFile(response,'funnels.html','text/html; charset=utf-8');
+      if(path==='/admin/funnels.js')return staticFile(response,'funnels.js','text/javascript; charset=utf-8');
+      if(path==='/admin/funnels.css')return staticFile(response,'funnels.css','text/css; charset=utf-8');
+      if(path==='/admin/api/automation/source-review')return json(response,workflowReview(db));
+      if(path==='/admin/api/funnels')return json(response,funnels.list());
+    }
+    if(path==='/admin/api/funnels'&&method==='POST'){
+      if(request.headers.origin!==origin)throw new BookingError(403,'Open the editor on this site.');
+      return json(response,funnels.save(await input(request,131072)));
+    }
+    if(path==='/admin/api/marketing/source-templates'){
+      if(method==='GET')return json(response,templateInbox(db));
+      if(method!=='POST'||request.headers.origin!==origin)throw new BookingError(403,'Open on this site.');
+      const bundle=await input(request,4194304);
+      try{return json(response,templateInbox(db,bundle))}catch{throw new BookingError(400,'Invalid import or conflicting source template. No changes were made.')}
     }
     if(path==='/smtp/postmark'&&method==='POST'){
       try{postmarkEvent(db,request.headers.authorization,await input(request,262144))}

@@ -34,7 +34,7 @@ const groups = [
       ["Payments", "payments", "payments", WalletCards],
       ["Marketing", "marketing", "marketing", Megaphone],
       ["Automation", "automation", "automation", Workflow],
-      ["Landing pages", null, "landing-pages", PanelsTopLeft],
+      ["Funnels", null, "funnels", PanelsTopLeft],
     ],
   ],
   ["System", [["Developer Settings", "developer", "developer", Settings2]]],

@@ -26,6 +26,8 @@ const child=spawn(process.execPath,['server.mjs'],{env:{PATH:process.env.PATH,HO
 let browser;
 try{
   for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)break}catch{}await delay(100)}
+  for(const path of ['/admin/funnels','/admin/forms','/admin/api/funnels','/admin/api/automation/source-review','/admin/api/marketing/source-templates'])
+    assert.equal((await fetch(origin+path)).status,401);
   const url=origin+'/admin/api/contacts';
   assert.equal((await fetch(url)).status,401);
   const Authorization='Basic '+Buffer.from('admin:fixture-only').toString('base64');
@@ -35,6 +37,37 @@ try{
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:900},httpCredentials:{username:'admin',password:'fixture-only'}});
     page.setDefaultTimeout(5000);
+    await page.goto(origin+'/admin/automation');
+    await page.getByRole('button',{name:'GHL review'}).click();
+    await page.getByText('56 of 56 published workflows').waitFor();
+    await page.getByLabel('Find a source workflow').fill('Webcare Reminder');
+    await page.getByText('1 of 56 published workflows').waitFor();
+    await page.goto(origin+'/admin/marketing');
+    await page.locator('[data-marketing-tab="templates"]').click();
+    await page.locator('#source-review summary').click();
+    await page.locator('#source-load:enabled').waitFor();
+    await page.locator('#source-file').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'fenn.template-review.v1',templates:[{kind:'template',folder:'Root',name:'Sample',body:'Hi {{contact.first_name}}'}]}))});
+    await page.locator('#source-load').click();
+    await page.locator('#source-open').click();
+    assert.equal(await page.locator('#template-body').inputValue(),'Hi {{name}}');
+    assert.equal(await page.locator('#template-subject').inputValue(),'');
+    await page.goto(origin+'/admin/funnels');
+    await page.getByRole('button',{name:'New page'}).click();
+    await page.getByLabel('Page path').fill('/demo-'+width);
+    await page.getByLabel('Page title').fill('New funnel '+width);
+    await page.getByLabel('text 1').fill('Request a call');
+    await page.getByLabel('Move up').last().click();
+    await page.getByRole('button',{name:'Save draft'}).click();
+    await page.getByText('Draft saved').waitFor();
+    await page.reload();
+    await page.getByRole('button',{name:new RegExp('New funnel '+width)}).click();
+    await page.getByLabel('Mobile',{exact:true}).click();
+    assert.equal(await page.getByLabel('text 2').inputValue(),'Request a call');
+    await page.goto(origin+'/admin/funnels/preview?key=seo.fenn.digital/demo-'+width);
+    await page.getByRole('heading',{name:'New funnel '+width}).waitFor();
+    assert.equal(await page.getByRole('link',{name:'Get in touch'}).getAttribute('href'),'/admin/forms/contact');
+    await page.getByRole('link',{name:'Get in touch'}).click();
+    assert.ok(await page.getByRole('button',{name:'Submit form'}).isDisabled());
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('dialog',d=>d.accept(d.message().includes('RESTORE')?'RESTORE':'ARCHIVE'));

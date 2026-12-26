@@ -32,8 +32,20 @@ export async function mountGraphWorkspace(root,api){
   try{const w=await op('save',{...def,...(editing.id?idPayload():{})});editing=w;dirty=false;await reload(w.id);feedback.textContent='Draft saved.';} finally{root.inert=false}}
  const nav=(items,current,onSelect)=>{const bar=node('div',undefined,'wf-tabs');for(const s of items){const b=btn(s,()=>onSelect(s));b.classList.toggle('wf-selected',s===current);b.setAttribute('aria-pressed',String(s===current));bar.append(b)}return bar};
  function render(){
-  dispose?.(); dispose=null;root.replaceChildren();const heading=node('div',undefined,'section-heading');heading.append(node('h1','Automation'));root.append(heading,nav(['Workflows','Overview','Global Workflow Settings'],tab,s=>{if(discard()){editing=null;dirty=false;tab=s;render()}}),feedback);
+  dispose?.(); dispose=null;root.replaceChildren();const heading=node('div',undefined,'section-heading');heading.append(node('h1','Automation'));root.append(heading,nav(['Workflows','Overview','Global Workflow Settings','GHL review'],tab,s=>{if(discard()){editing=null;dirty=false;tab=s;render()}}),feedback);
   if(editing){editor();return}
+  if(tab==='GHL review'){
+   const panel=node('section',undefined,'card'),search=input('','search'),report=node('div');
+   panel.append(node('h2','Published in GoHighLevel'),node('p','26 December snapshot. Match names and check the rules before enabling delivery. Enrolment counts are from GHL.'),field('Find a source workflow',search),report);root.append(panel);
+   act(async()=>{
+    const rows=await api('automation/source-review');
+    const display=()=>{
+     const found=rows.filter(r=>(r.folder+' '+r.name).toLowerCase().includes(search.value.toLowerCase()));
+     report.replaceChildren(node('p',found.length+' of '+rows.length+' published workflows'),table(['Folder','Workflow','Enrolled now','Fenn name match','Related service','Check'],found.map(r=>[r.folder,r.name,r.enrolled,r.matches.join(', ')||'None',r.handler||'—',r.check])));
+    };
+    search.oninput=display;display();
+   });return;
+  }
   if(tab==='Global Workflow Settings'){const panel=node('section',undefined,'card');panel.append(node('h2','Native workflow execution'),node('p',data.settings.enabled?'Published workflows may enrol new contacts. Published workflows send automatically when email delivery is enabled and consent checks pass. Test emails require confirmation.':'New workflow execution is paused. Existing automations are unchanged.'),btn(data.settings.enabled?'Pause new workflows':'Enable published workflows',()=>act(async()=>{const enabled=!data.settings.enabled,confirmation=enabled?'ENABLE WORKFLOWS':'PAUSE WORKFLOWS';if(prompt('Type '+confirmation+' to confirm')!==confirmation)return;await op('settings',{enabled,confirmation});await reload()}),'primary'));root.append(panel);return}
   if(tab==='Overview'){const grid=node('div',undefined,'wf-metrics');for(const [name,value] of [['Workflows',data.workflows.length],['Published',data.workflows.filter(w=>w.status==='active').length],['Enrolled',data.workflows.reduce((n,w)=>n+w.total,0)],['Active',data.workflows.reduce((n,w)=>n+w.active,0)],['Completed',data.workflows.reduce((n,w)=>n+w.completed,0)],['Failed',data.workflows.reduce((n,w)=>n+w.failed,0)]]){const metric=node('section',undefined,'card');metric.append(node('span',name,'muted'),node('strong',String(value)));grid.append(metric)}root.append(grid);return}
   const panel=node('section',undefined,'card'),controls=node('div',undefined,'wf-controls'),search=input(q,'search');search.placeholder='Search workflows';search.oninput=()=>{q=search.value;page=0;list()};const folderSelect=select([['','All folders'],...data.folders.map(f=>[f.id,f.name])],folder);folderSelect.onchange=()=>{folder=folderSelect.value;page=0;list()};const state=select([['current','All except archived'],['draft','Draft'],['active','Published'],['paused','Paused'],['archived','Archived'],['all','All statuses']],status);state.onchange=()=>{status=state.value;page=0;list()};
