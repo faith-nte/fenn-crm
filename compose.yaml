@@ -1,0 +1,38 @@
+name: fenn
+x-defaults: &defaults
+  image: fenn-crm:${FENN_VERSION:-local}
+  network_mode: host
+  user: "1000:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+  restart: unless-stopped
+services:
+  crm:
+    <<: *defaults
+    build: .
+    command: ["node","--env-file=/run/secrets/runtime","server.mjs"]
+    environment:
+      CRM_DATA_DIR: /state
+      CRM_BIND: 127.0.0.1
+      CRM_PORT: "4310"
+      FENN_LANDING_DATA: /pages
+    volumes:
+      - ${FENN_STATE:?set FENN_STATE}:/state
+      - ${FENN_PAGES:?set FENN_PAGES}:/pages:ro
+      - ${FENN_CONFIG:?set FENN_CONFIG}:/run/secrets/runtime:ro
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4310/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 60s
+  landing:
+    <<: *defaults
+    command: ["node","landing.mjs"]
+    environment:
+      FENN_LANDING_DATA: /pages
+    volumes:
+      - ${FENN_PAGES:?set FENN_PAGES}:/pages:ro
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4320/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 60s

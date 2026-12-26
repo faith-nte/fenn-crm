@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {catalog} from './landing.mjs';
+test('private preview and public host mapping stay separate',t=>{
+ const d=mkdtempSync(join(tmpdir(),'landing-'));
+ t.after(()=>rmSync(d,{recursive:true,force:true}));
+ mkdirSync(join(d,'pages'));
+ const group={name:'A & B',host:'example.invalid',slug:'ab',pages:[{name:'Home',asset:'a.html',path:'/home',id:'a'}]};
+ const write=()=>writeFileSync(join(d,'routes.json'),JSON.stringify({groups:[group],publicRoutes:{'example.invalid':{'/home':'a.html'}}}));
+ write();
+ const html='<a href="/home">Next</a>';
+ writeFileSync(join(d,'pages/a.html'),html);
+ const a=catalog(d);
+ assert.match(a.index(),/A &amp; B/);
+ assert.equal(a.preview('ab/a.html'),'<a href="/admin/landing-pages/ab/a.html">Next</a>');
+ assert.equal(a.publicPage(group.host,'/home'),html);
+ assert.equal(a.publicPage('other.invalid','/home'),null);
+ assert.equal(a.preview('../a.html'),null);
+ group.pages[0].asset='../a.html';write();assert.throws(()=>catalog(d));
+});

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the forced command in a temporary tree without SSH, npm or service access.
 set -euo pipefail
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then bash "$(dirname "$0")/test-container"; fi
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 sed "s|/srv/fenn|$root|g" "$(dirname "$0")/receive-release" > "$root/receive"

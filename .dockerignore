@@ -1,0 +1,6 @@
+**
+!/*.mjs
+!package*.json
+!public/
+!public/**
+*.test.mjs

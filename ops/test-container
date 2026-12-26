@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+testdir=$(mktemp -d)
+export FENN_STATE="$testdir/state" FENN_PAGES="$testdir/pages" FENN_CONFIG="$testdir/config"
+mkdir -p "$FENN_STATE" "$FENN_PAGES/pages"
+echo 'CRM_DEMO=1' > "$FENN_CONFIG"
+echo '{"groups":[{"slug":"demo","name":"Demo","pages":[{"asset":"test.html","name":"Demo","path":"/page"}]}],"publicRoutes":{"demo.invalid":{"/page":"test.html"}}}' > "$FENN_PAGES/routes.json"
+echo 'Example page' > "$FENN_PAGES/pages/test.html"
+export FENN_VERSION=ci-$$
+docker compose config --quiet
+docker build -t "fenn-crm:$FENN_VERSION" .
+cleanup(){
+  docker rm -f "crm-$FENN_VERSION" "landing-$FENN_VERSION" >/dev/null 2>&1 || true
+  rm -rf "$testdir"
+}
+trap cleanup EXIT
+for service in crm landing; do
+  entry=server.mjs
+  port=4310
+  if [[ $service == landing ]]; then entry=landing.mjs; port=4320; fi
+  name="$service-$FENN_VERSION"
+  docker run -d --name "$name" --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    -e CRM_DEMO=1 -e CRM_PORT=4310 -e CRM_DATA_DIR=/state -e FENN_LANDING_DATA=/pages \
+    --tmpfs /state:uid=1000,gid=1000,mode=700 -v "$FENN_PAGES:/pages:ro" "fenn-crm:$FENN_VERSION" node "$entry"
+  docker exec "$name" node -e "setTimeout(async()=>{const r=await fetch('http://127.0.0.1:$port/health');if(!r.ok)process.exit(1)},1500)"
+  docker rm -f "$name"
+done
